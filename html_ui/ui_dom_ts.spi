@@ -1,0 +1,430 @@
+///- --package .
+:# ui_dom_ts static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+
+:! dom_node = $'any'
+
+:! dom_table = $'Map<number, any>'
+
+:= new_table (root : dom_node) : dom_table = $'new Map<number, any>([[0, !root]])' : dom_table
+
+:= node_at (table : dom_table) (id : i32) : dom_node = $'!table.get(!id)' : dom_node
+
+:= put (table : dom_table) (id : i32) (node : dom_node) : () = $'!table.set(!id, !node)' : ()
+
+:= element_node (tag : string) : dom_node = $'document.createElement(!tag)' : dom_node
+
+:= text_node_of (text : string) : dom_node = $'document.createTextNode(!text)' : dom_node
+
+:= append_to (parent : dom_node) (child : dom_node) : () = $'!parent.appendChild(!child)' : ()
+
+:= set_text (node : dom_node) (text : string) : () = $'!node.textContent = !text' : ()
+
+:= set_attr (node : dom_node) (name : string) (value : string) : () = $'!node.setAttribute(!name, !value)' : ()
+
+:= remove_attr (node : dom_node) (name : string) : () = $'!node.removeAttribute(!name)' : ()
+
+:= remove_node (node : dom_node) : () = $'!node.remove()' : ()
+
+:= attr_of (node : dom_node) (name : string) : string = $'String(!node.getAttribute(!name))' : string
+
+:= link (t : dom_table) (p : i32) (c : i32) : () = append_to (node_at t p) (node_at t c)
+
+:= insert_before (parent : dom_node) (child : dom_node) (before : dom_node) : () = $'!parent.insertBefore(!child, !before)' : ()
+
+:= place (t : dom_table) (p : i32) (c : i32) (b : i32) : () = insert_before (node_at t p) (node_at t c) (node_at t b)
+
+:= set_value (node : dom_node) (v : string) : () = $'!node.value = !v' : ()
+
+:= child_at (parent : dom_node) (n : i32) : dom_node = $'!parent.childNodes[!n]' : dom_node
+
+:= claim (t : dom_table) (p : i32) (n : i32) (i : i32) : () = put t i (child_at (node_at t p) n)
+
+:= child_keyed (parent : dom_node) (key : string) : dom_node =
+    $'Array.from(!parent.childNodes).find((c: any) => typeof c.getAttribute === "function" && c.getAttribute("data-key") === !key)' : dom_node
+
+:= claim_keyed (t : dom_table) (p : i32) (key : string) (i : i32) : () = put t i (child_keyed (node_at t p) key)
+
+:= template_slot (tid : i32) : i32 = 0i32 - tid - 1i32
+
+:= cloned (node : dom_node) : dom_node = $'!node.cloneNode(true)' : dom_node
+
+:= node_present (node : dom_node) : bool = $'Boolean(!node)' : bool
+
+:= node_tag (node : dom_node) : string =
+    $'(!node && typeof !node.tagName === "string" ? !node.tagName.toLowerCase() : (!node && typeof !node.tag === "string" ? !node.tag : ""))' : string
+
+:= node_text (node : dom_node) : string = $'(!node ? String(!node.textContent ?? "") : "")' : string
+
+:= found_of (node : dom_node) : found_node = { present = node_present node; tag = node_tag node; text = node_text node }
+
+:= no_node () : dom_node = $'undefined' : dom_node
+
+:= claimed_node (t : dom_table) (op : dom_op) : dom_node =
+    ?= op ?|
+    | ClaimElement (p, n, _, _) => child_at (node_at t p) n
+    | ClaimText (p, n, _, _) => child_at (node_at t p) n
+    | ClaimKeyed (p, k, _, _) => child_keyed (node_at t p) k
+    | _ => no_node ()
+
+:= edit_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | SetAttr (i, k, v) => set_attr (node_at t i) k v
+    | RemoveAttr (i, k) => remove_attr (node_at t i) k
+    | SetText (i, s) => set_text (node_at t i) s
+    | SetValue (i, v) => set_value (node_at t i) v
+    | Remove i => remove_node (node_at t i)
+    | _ => ()
+
+:= ^ apply_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | DefineTemplate (tid, ops) =>
+        := scratch = new_table (element_node "div")
+        listm::iter (apply_op scratch) ops
+        put t (template_slot tid) (node_at scratch 1i32)
+    | CloneTemplate (p, tid, i) =>
+        put t i (cloned (node_at t (template_slot tid)))
+        link t p i
+    | Create (i, s) => put t i (element_node s)
+    | CreateText (i, s) => put t i (text_node_of s)
+    | Append (p, c) => link t p c
+    | InsertBefore (p, c, b) => place t p c b
+    | ClaimElement (p, n, i, _) => claim t p n i
+    | ClaimText (p, n, i, _) => claim t p n i
+    | ClaimKeyed (p, k, i, _) => claim_keyed t p k i
+    | _ => edit_op t op
+
+:= apply_all (table : dom_table) (ops : list dom_op) : () = listm::iter (apply_op table) ops
+
+:= hydrate_op (t : dom_table) (found : list hydration_mismatch) (op : dom_op) : list hydration_mismatch =
+    := verdict = mismatch_of op (found_of (claimed_node t op))
+    apply_op t op
+    ?= verdict ?| | Some m => m :: found | None => found
+
+:= hydrate_all (t : dom_table) (ops : list dom_op) : list hydration_mismatch = listm::fold (hydrate_op t) [] ops |> listm::rev
+
+:! app_state m = $'any'
+
+:= new_state \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m =
+    $'({ g: !g, m: !st, t: !t })' : app_state m
+
+:= state_graph \* m. (s : app_state m) : graph m = $'!s.g' : graph m
+
+:= state_mounted \* m. (s : app_state m) : mounted m = $'!s.m' : mounted m
+
+:= state_table \* m. (s : app_state m) : dom_table = $'!s.t' : dom_table
+
+:= store_graph \* m. (s : app_state m) (g : graph m) : () = $'!s.g = !g' : ()
+
+:= store_mounted \* m. (s : app_state m) (st : mounted m) : () = $'!s.m = !st' : ()
+
+:= store \* m. (s : app_state m) (g : graph m) (st : mounted m) : () =
+    store_graph s g
+    store_mounted s st
+
+:= on_dom_click \* m. (s : app_state m) (i : i32) : () =
+    := g = click (state_graph s) (state_mounted s) i
+    := (ops, st) = refresh g (state_mounted s)
+    apply_all (state_table s) ops
+    store s g st
+
+:= on_dom_input \* m. (s : app_state m) (i : i32) (text : string) : () =
+    := g = type_in (state_graph s) (state_mounted s) i text
+    := (ops, st) = refresh g (state_mounted s)
+    apply_all (state_table s) ops
+    store s g st
+
+:! dom_event = $'any'
+
+:| dom_event_kind =
+    | ClickEvent
+    | InputEvent
+    | ChangeEvent
+    | KeyUpEvent
+
+:= event_name (kind : dom_event_kind) : string =
+    ?= kind ?|
+    | ClickEvent => "click"
+    | InputEvent => "input"
+    | ChangeEvent => "change"
+    | KeyUpEvent => "keyup"
+
+:= event_value (e : dom_event) : string = $'String(!e.target.value)' : string
+
+:= event_change (e : dom_event) : string = $'(!e.target.checked ? "1" : "0") + ":" + String(!e.target.value)' : string
+
+:= event_key (e : dom_event) : string = $'(!e.shiftKey ? "1" : "0") + (!e.ctrlKey ? "1" : "0") + (!e.altKey ? "1" : "0") + ":" + String(!e.key)' : string
+
+:= add_listener (node : dom_node) (name : string) (h : dom_event -> ()) : () = $'!node.addEventListener(!name, !h)' : ()
+
+:= listen (node : dom_node) (kind : dom_event_kind) (h : dom_event -> ()) : () = add_listener node (event_name kind) h
+
+:= wire_text \* m. (s : app_state m) (id : i32) (i : i32) (kind : dom_event_kind) (read : dom_event -> string) : () =
+    listen (node_at (state_table s) id) kind \ e => on_dom_input s i (read e)
+
+:= wire_click \* m. (s : app_state m) (id : i32) (i : i32) : () =
+    listen (node_at (state_table s) id) ClickEvent \ _ => on_dom_click s i
+
+:= wire \* m. (s : app_state m) (op : dom_op) : () =
+    ?= op ?|
+    | Listen (id, i) => wire_click s id i
+    | ListenInput (id, i) => wire_text s id i InputEvent event_value
+    | ListenChange (id, i) => wire_text s id i ChangeEvent event_change
+    | ListenKey (id, i) => wire_text s id i KeyUpEvent event_key
+    | _ => ()
+
+:= start_with \* m. (ops : list dom_op) (g : graph m) (st : mounted m) (t : dom_table) : app_state m =
+    := s = new_state g st t
+    apply_all t ops
+    listm::iter (wire s) ops
+    s
+
+:= start_app \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m = start_with (ops_of st) g st t
+
+:= hydrate_checked \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m * list hydration_mismatch =
+    := s = new_state g st t
+    := ops = hydrate_plan st
+    := found = hydrate_all t ops
+    listm::iter (wire s) ops
+    s, found
+
+:= hydrate_app \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m = fst (hydrate_checked g st t)
+
+:= text_of (node : dom_node) : string = $'String(!node.textContent)' : string
+
+:= same_node (a : dom_node) (b : dom_node) : bool = $'Object.is(!a, !b)' : bool
+
+:= install_fake_element () : () =
+    $'(globalThis as any).fakeEl = (tag: any) => ({ tag, kids: [] as any[], attrs: {} as any, appendChild(c) { if (c.parentNode) { c.parentNode.kids = c.parentNode.kids.filter((k: any) => (k === c) === false) }; c.parentNode = this; this.kids.push(c) }, remove() { this.parentNode.kids = this.parentNode.kids.filter((k: any) => (k === this) === false) }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute(k) { delete this.attrs[k] }, getAttribute(k) { return this.attrs[k] } })'
+    : ()
+
+:= install_fake_insert () : () =
+    $'{ const mk3 = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.assign(mk3(t), { insertBefore(c, r) { this.appendChild(c); this.kids.pop(); this.kids.splice(this.kids.indexOf(r), 0, c) } }) }'
+    : ()
+
+:= install_fake_typing () : () =
+    $'{ const mk2 = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.assign(mk2(t), { type(v) { this.value = v; this.oninput({ target: this }) }, choose(v) { this.value = v; this.onchange({ target: this }) }, press(k) { this.onkeyup({ key: k }) } }) }'
+    : ()
+
+:= install_fake_child_nodes () : () =
+    $'{ const mk4 = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.defineProperty(mk4(t), "childNodes", { get() { return this.kids } }) }'
+    : ()
+
+:= install_fake_events () : () =
+    $'{ const mk = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.assign(mk(t), { addEventListener(e, h) { this["on" + e] = h }, click() { this.onclick() } }) }'
+    : ()
+    install_fake_typing ()
+    install_fake_insert ()
+    install_fake_child_nodes ()
+
+:= fake_document () : dom_node =
+    install_fake_element ()
+    install_fake_events ()
+    $'globalThis.document = { createElement: (globalThis as any).fakeEl, createTextNode: (textContent: any) => ({ textContent }) } as any'
+    : ()
+    element_node "root"
+
+:= counter_table (g : graph probe_model) : dom_table * mounted probe_model =
+    := table = new_table (fake_document ())
+    := m = mount_counter g
+    apply_all table (ops_of m)
+    table, m
+
+:= after_set (g : graph probe_model) (table : dom_table) (m : mounted probe_model) : () =
+    apply_all table (fst (refresh (set g (a_signal ()) 7i32) m))
+
+///> typescript
+:# a_set_rewrites_the_same_text_node_in_place =
+    := g = probe_graph ()
+    := (table, m) = counter_table g
+    := before = node_at table 4i32
+    after_set g table m
+    (same_node before (node_at table 4i32), text_of before) |> _assert_eq (!+, "7")
+
+:= click_node (node : dom_node) : () = $'!node.click()' : ()
+
+:= clicker_app (t : dom_table) : app_state probe_model =
+    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (clicker_view ()) (start ())) t
+
+:= clicked_text () : bool * string =
+    := t = new_table (fake_document ())
+    := _ = clicker_app t
+    := before = node_at t 3i32
+    click_node (node_at t 4i32)
+    same_node before (node_at t 3i32), text_of before
+
+///> typescript
+:# a_dom_click_runs_the_handler_and_rewrites_the_same_text_node =
+    clicked_text () |> _assert_eq (!+, "1")
+
+///> typescript
+:# attributes_reach_the_dom_unescaped =
+    := (table, _) = counter_table (probe_graph ())
+    (attr_of (node_at table 1i32) "class", attr_of (node_at table 9i32) "href") |> _assert_eq ("app", "/docs?a=1&b=2")
+
+:= type_node (node : dom_node) (v : string) : () = $'!node.type(!v)' : ()
+
+:= value_of (node : dom_node) : string = $'String(!node.value)' : string
+
+:= echo_app (t : dom_table) : app_state probe_model =
+    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (echo_view ()) (start ())) t
+
+:= typed_text () : bool * string * string =
+    := t = new_table (fake_document ())
+    := _ = echo_app t
+    := before = node_at t 4i32
+    := input = node_at t 3i32
+    type_node input "hi"
+    same_node before (node_at t 4i32), text_of before, value_of input
+
+///> typescript
+:# typing_into_a_dom_input_rewrites_the_bound_text_in_place =
+    typed_text () |> _assert_eq (!+, "hi", "hi")
+
+:= kid_count (node : dom_node) : i32 = $'!node.kids.length' : i32
+
+:= row_text (node : dom_node) (i : i32) : string = $'String(!node.kids[!i].kids[0].kids[0].textContent)' : string
+
+:= keyed_dom () : i32 * i32 * string * string =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph [ "a"; "b"; "c" ]) 0i32 (ledger_rows ()) (start ())
+    apply_all t (ops_of m)
+    := before = kid_count (node_at t 2i32)
+    apply_all t (fst (refresh (rows_graph [ "a"; "c"; "d" ]) m))
+    := body = node_at t 2i32
+    before, kid_count body, row_text body 1i32, row_text body 2i32
+
+///> typescript
+:# a_removed_key_detaches_its_row_and_a_new_key_appends_one =
+    keyed_dom () |> _assert_eq (3i32, 3i32, "c", "d")
+
+:= reordered_dom () : i32 * string * string * string =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph [ "a"; "b"; "c" ]) 0i32 (ledger_rows ()) (start ())
+    apply_all t (ops_of m)
+    apply_all t (fst (refresh (rows_graph [ "c"; "a"; "b" ]) m))
+    := body = node_at t 2i32
+    kid_count body, row_text body 0i32, row_text body 1i32, row_text body 2i32
+
+///> typescript
+:# a_reorder_moves_the_same_row_nodes_into_the_new_key_order =
+    reordered_dom () |> _assert_eq (3i32, "c", "a", "b")
+
+:= reversed_dom () : i32 * string * string * string =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph [ "a"; "b"; "c" ]) 0i32 (ledger_rows ()) (start ())
+    apply_all t (ops_of m)
+    apply_all t (fst (refresh (rows_graph [ "c"; "b"; "a" ]) m))
+    := body = node_at t 2i32
+    kid_count body, row_text body 0i32, row_text body 1i32, row_text body 2i32
+
+///> typescript
+:# a_reversed_list_lands_in_reverse_order_through_insert_before =
+    reversed_dom () |> _assert_eq (3i32, "c", "b", "a")
+
+:= choose_node (node : dom_node) (v : string) : () = $'!node.choose(!v)' : ()
+
+:= press_node (node : dom_node) (k : string) : () = $'!node.press(!k)' : ()
+
+:= picked_dom () : string * string =
+    := t = new_table (fake_document ())
+    := s = start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (picker_view ()) (start ())) t
+    choose_node (node_at t 3i32) "b"
+    := chosen = text_of (node_at t 9i32)
+    press_node (node_at t 8i32) "Enter"
+    chosen, text_of (node_at t 9i32)
+
+///> typescript
+:# a_chosen_option_and_a_released_key_reach_the_bound_text_as_typed_events =
+    picked_dom () |> _assert_eq ("b", "enter")
+
+:= hydrated_click () : bool * bool * string =
+    := root = fake_document ()
+    := server = new_table root
+    := m = mount (probe_graph ()) 0i32 (clicker_view ()) (start ())
+    apply_all server (ops_of m)
+    := client = new_table root
+    := _ = hydrate_app (probe_graph ()) m client
+    := text_claimed = same_node (node_at server 3i32) (node_at client 3i32)
+    click_node (node_at client 4i32)
+    text_claimed, same_node (node_at server 4i32) (node_at client 4i32), text_of (node_at server 3i32)
+
+///> typescript
+:# a_hydrated_app_claims_the_server_nodes_and_its_click_patches_them_in_place =
+    hydrated_click () |> _assert_eq (!+, !+, "1")
+
+:= tampered_hydration (tamper : bool) : list string =
+    := root = fake_document ()
+    := server = new_table root
+    := m = mount (probe_graph ()) 0i32 (clicker_view ()) (start ())
+    apply_all server (ops_of m)
+    := _ = ? tamper ?> set_text (node_at server 3i32) "tampered" |: ()
+    := client = new_table root
+    snd (hydrate_checked (probe_graph ()) m client) |> listm::map mismatch_text
+
+///> typescript
+:# a_hydration_over_tampered_server_text_names_one_mismatch_and_a_clean_one_names_none =
+    := clean = tampered_hydration !-
+    := tampered : i32 = listm::length (tampered_hydration !+)
+    (clean, tampered) |> _assert_eq ([], 1i32)
+
+:= hydrated_rows (items : list string) : bool * bool * string * string =
+    := root = fake_document ()
+    := server = new_table root
+    := m = mount (rows_graph items) 0i32 (ledger_rows ()) (start ())
+    apply_all server (ops_of m)
+    := client = new_table root
+    := _ = hydrate_app (rows_graph items) m client
+    same_node (node_at server 3i32) (node_at client 3i32), same_node (node_at server 6i32) (node_at client 6i32), attr_of (node_at client 3i32) "data-key", attr_of (node_at client 6i32) "data-key"
+
+///> typescript
+:# keyed_rows_hydrate_onto_the_server_row_with_their_data_key =
+    := ~items = [ "a"; "b" ]
+    hydrated_rows items |> _assert_eq (!+, !+, "b", "a")
+
+:= parse_into (root : dom_node) (html : string) : () =
+    $'{ const unesc = (s: any) => String(s).split("&lt;").join("<").split("&gt;").join(">").split("&quot;").join(String.fromCharCode(34)).split("&amp;").join("&"); const stack: any[] = [!root]; const bang = String.fromCharCode(33); const tok = new RegExp("(<" + bang + "---->)|<[/]([a-zA-Z0-9]+)>|<([a-zA-Z0-9]+)([^>]*)>|([^<]+)", "g"); const at = /([^ =]+)="([^"]*)"/g; for (;;) { const m: any = tok.exec(!html); if (m === null) break; const top = stack[stack.length - 1]; if (m[1]) { top.appendChild(document.createTextNode("")) } else if (m[2]) { stack.pop() } else if (m[3]) { const e: any = document.createElement(m[3]); at.lastIndex = 0; for (;;) { const a: any = at.exec(m[4]); if (a === null) break; e.setAttribute(a[1], unesc(a[2])) } top.appendChild(e); if (["input", "br", "img", "hr", "meta", "link"].indexOf(m[3]) < 0) { stack.push(e) } } else { top.appendChild(document.createTextNode(unesc(m[5]))) } } }'
+    : ()
+
+:= count_creates () : () =
+    $'{ const g: any = globalThis; g.createCount = 0; const d: any = g.document; const ce = d.createElement; const ct = d.createTextNode; d.createElement = (t: any) => { g.createCount = g.createCount + 1; return ce(t) }; d.createTextNode = (t: any) => { g.createCount = g.createCount + 1; return ct(t) } }'
+    : ()
+
+:= creates () : i32 = $'(globalThis as any).createCount' : i32
+
+:= ssr_root (markup : string) : dom_node =
+    := root = fake_document ()
+    parse_into root markup
+    count_creates ()
+    root
+
+:= ssr_clicked () : i32 * i32 * bool * string =
+    := client = new_table (ssr_root (rendered_text (probe_graph ()) (clicker_view ())))
+    := m = mount (probe_graph ()) 0i32 (clicker_view ()) (start ())
+    := hydrated = hydrate_checked (probe_graph ()) m client
+    := mismatches : i32 = listm::length (snd hydrated)
+    := before = node_at client 3i32
+    click_node (node_at client 4i32)
+    mismatches, creates (), same_node before (node_at client 3i32), text_of (node_at client 3i32)
+
+///> typescript
+:# a_server_rendered_counter_hydrates_and_its_click_patches_with_zero_creates =
+    ssr_clicked () |> _assert_eq (0i32, 0i32, !+, "1")
+
+:= ssr_typed () : i32 * i32 * bool * string =
+    := client = new_table (ssr_root (rendered_text (probe_graph ()) (echo_view ())))
+    := m = mount (probe_graph ()) 0i32 (echo_view ()) (start ())
+    := hydrated = hydrate_checked (probe_graph ()) m client
+    := mismatches : i32 = listm::length (snd hydrated)
+    := before = node_at client 4i32
+    type_node (node_at client 3i32) "hi"
+    mismatches, creates (), same_node before (node_at client 4i32), text_of (node_at client 4i32)
+
+///> typescript
+:# a_server_rendered_input_hydrates_and_typing_patches_the_bound_text_with_zero_creates =
+    ssr_typed () |> _assert_eq (0i32, 0i32, !+, "hi")

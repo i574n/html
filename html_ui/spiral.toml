@@ -1,0 +1,10 @@
+packageDir = '../deps/spiral/lib'
+packages = ['|core-', 'spiral-']
+modules = '''
+subsequence
+ui_signals
+ui_view
+ui_dom
+ui_dom_ts
+ui_parity
+'''

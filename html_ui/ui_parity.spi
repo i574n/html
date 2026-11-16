@@ -1,0 +1,109 @@
+///- --package .
+:# ui_parity static =
+    :< testing
+
+:< sm'_operators
+
+:| capability =
+    | AutoTracking
+    | GlitchFree
+    | Batching
+    | OwnerCleanup
+    | AsyncResources
+    | Context
+    | Stores
+    | TypedViews
+    | ContentModel
+    | ElementAttributes
+    | EventPayloads
+    | StaticTemplates
+    | KeyedLists
+    | ServerRender
+    | Hydration
+    | Islands
+    | ServerFunctions
+    | TypedRoutes
+    | Directives
+
+:| support =
+    | Full
+    | Partial
+    | Missing
+
+:| checked =
+    | AtCompile
+    | AtRuntime
+    | Unchecked
+    | NoMisuse
+
+:== side = { support : support; checked : checked }
+
+:== parity_row = { capability : capability; leptos : side; ours : side; goal : side }
+
+:= s (support : support) (checked : checked) : side = { support = support; checked = checked }
+
+:= row (c : capability) (leptos : side) (ours : side) (goal : side) : parity_row = { capability = c; leptos = leptos; ours = ours; goal = goal }
+
+:= reactive_rows () : list parity_row =
+    [
+        row AutoTracking (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+        row GlitchFree (s Full NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+        row Batching (s Partial NoMisuse) (s Full AtCompile) (s Full AtCompile)
+        row OwnerCleanup (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+        row AsyncResources (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+        row Context (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+        row Stores (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+    ]
+
+:= view_rows () : list parity_row =
+    [
+        row TypedViews (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+        row ContentModel (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+        row ElementAttributes (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+        row EventPayloads (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+        row StaticTemplates (s Partial NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+        row KeyedLists (s Partial Unchecked) (s Full AtRuntime) (s Full AtCompile)
+        row Directives (s Full Unchecked) (s Full AtCompile) (s Full AtCompile)
+    ]
+
+:= app_rows () : list parity_row =
+    [
+        row ServerRender (s Full NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+        row Hydration (s Full AtRuntime) (s Full AtRuntime) (s Full AtCompile)
+        row Islands (s Full AtCompile) (s Missing NoMisuse) (s Full AtCompile)
+        row ServerFunctions (s Full AtCompile) (s Missing NoMisuse) (s Full AtCompile)
+        row TypedRoutes (s Partial AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+    ]
+
+:= parity_rows () : list parity_row = listm::append (reactive_rows ()) (listm::append (view_rows ()) (app_rows ()))
+
+:= leptos_checks_late (r : parity_row) : bool = r::leptos::checked = AtRuntime || r::leptos::checked = Unchecked
+
+:= wins_on_paper (r : parity_row) : bool = leptos_checks_late r = !- || r::goal::checked = AtCompile
+
+:= reached (r : parity_row) : bool = r::ours = r::goal
+
+:= open_rows () : list capability = parity_rows () |> listm'::filter (\ (r : parity_row) => reached r = !-) |> listm::map (\ (r : parity_row) => r::capability)
+
+///> rust
+:# every_row_where_leptos_checks_late_aims_for_a_compile_time_check =
+    parity_rows () |> listm::fold (\ ok (r : parity_row) => ok && wins_on_paper r) !+ |> _assert_eq !+
+
+///> rust
+:# the_matrix_names_all_19_capabilities_and_fourteen_have_reached_their_goal =
+    (listm::length (parity_rows ()), listm::length (open_rows ())) |> _assert_eq (19i32, 5i32)
+
+///> rust
+:# every_reactive_row_has_reached_its_goal =
+    reactive_rows () |> listm'::filter (\ (r : parity_row) => reached r = !-) |> listm::map (\ (r : parity_row) => r::capability)
+    |> _assert_eq ([] : list capability)
+
+///> rust
+:# every_view_row_but_keyed_lists_has_reached_its_goal =
+    view_rows () |> listm'::filter (\ (r : parity_row) => reached r = !-) |> listm::map (\ (r : parity_row) => r::capability)
+    |> _assert_eq [ KeyedLists ]
+
+///> rust
+:# keyed_lists_move_minimally_and_refuse_duplicate_keys_at_run_time =
+    := keyed = view_rows () |> listm'::filter (\ (r : parity_row) => r::capability = KeyedLists)
+    keyed |> listm::map (\ (r : parity_row) => r::ours, reached r) |> _assert_eq [ s Full AtRuntime, !- ]

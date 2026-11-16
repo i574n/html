@@ -1,0 +1,104 @@
+///- --package .
+:# ui_bench static =
+    :< sm'_operators
+
+:< sm'_operators
+
+:| benchmark =
+    | CreateThousand
+    | CreateTenThousand
+    | Replace
+    | UpdateEveryTenth
+    | Select
+    | Swap
+    | Remove
+    | Clear
+    | Startup
+    | Memory
+
+:| framework =
+    | Ours
+    | Leptos
+    | Vanilla
+
+:== measurement = { mean_ms : i64; stddev_ms : i64 }
+
+:== row = { operation : benchmark; ours : measurement; leptos : measurement; vanilla : measurement }
+
+:| row_verdict =
+    | Better :: i64 -> row_verdict
+    | WithinRange :: i64 -> row_verdict
+    | Loss :: i64 -> row_verdict
+
+:~ range_lo (m : measurement) : i64 = m.mean_ms - m.stddev_ms
+
+:~ range_hi (m : measurement) : i64 = m.mean_ms + m.stddev_ms
+
+:~ judge (r : row) : row_verdict =
+    := ours = r.ours.mean_ms
+    := lo = range_lo r.leptos
+    := hi = range_hi r.leptos
+    ? ours < lo
+    ?> Better (lo - ours)
+    |? ours <= hi
+    ?> WithinRange (r.leptos.mean_ms - ours)
+    |: Loss (ours - hi)
+
+:~ is_loss (v : row_verdict) : bool =
+    ?= v ?|
+    | Loss _ => true
+    | Better _ => false
+    | WithinRange _ => false
+
+:~ losses (rows : list row) : list benchmark =
+    rows |> listm'.filter (\ (r : row) => is_loss (judge r)) |> listm.map (\ (r : row) => r.operation)
+
+:~ operation_name (b : benchmark) : string =
+    ?= b ?|
+    | CreateThousand => "create 1k"
+    | CreateTenThousand => "create 10k"
+    | Replace => "replace all"
+    | UpdateEveryTenth => "update every 10th"
+    | Select => "select row"
+    | Swap => "swap rows"
+    | Remove => "remove row"
+    | Clear => "clear rows"
+    | Startup => "startup"
+    | Memory => "memory"
+
+:~ framework_name (f : framework) : string =
+    ?= f ?|
+    | Ours => "ours"
+    | Leptos => "leptos"
+    | Vanilla => "vanilla"
+
+:~ verdict_word (v : row_verdict) : string =
+    ?= v ?|
+    | Better ms => "better by " ++# sm'.show ms ++# "ms"
+    | WithinRange ms => "within range, " ++# sm'.show ms ++# "ms vs leptos mean"
+    | Loss ms => "loss by " ++# sm'.show ms ++# "ms"
+
+///> rust
+:# a_row_faster_than_the_leptos_range_is_better =
+    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
+    := r = { operation = Select; ours = m 10i64 2i64; leptos = m 30i64 5i64; vanilla = m 8i64 1i64 }
+    testing.expect (judge r = Better 15i64) "ours 10 beats the leptos low edge 25 by 15ms"
+    testing.expect (is_loss (judge r) = false) "better than the range is a pass"
+
+///> rust
+:# a_row_inside_the_leptos_range_passes =
+    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
+    := r = { operation = Swap; ours = m 52i64 3i64; leptos = m 50i64 5i64; vanilla = m 40i64 2i64 }
+    testing.expect (judge r = WithinRange (0i64 - 2i64)) "ours 52 sits inside leptos 45..55, 2ms past the mean"
+    testing.expect (is_loss (judge r) = false) "inside the range is a pass"
+
+///> rust
+:# a_slower_row_is_a_loss_and_is_listed =
+    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
+    := win = { operation = Clear; ours = m 20i64 2i64; leptos = m 40i64 5i64; vanilla = m 15i64 1i64 }
+    := lose = { operation = CreateTenThousand; ours = m 400i64 10i64; leptos = m 300i64 20i64; vanilla = m 250i64 5i64 }
+    testing.expect (judge lose = Loss 80i64) "ours 400 passes the leptos high edge 320 by 80ms"
+    testing.expect (is_loss (judge lose) = true) "a loss is not a pass"
+    testing.expect (losses [ win; lose ] = [ CreateTenThousand ]) "only the losing operation is listed"
+    testing.expect (operation_name CreateTenThousand = "create 10k") "the operation name renders"
+    testing.expect (framework_name Leptos = "leptos") "the framework name renders"
