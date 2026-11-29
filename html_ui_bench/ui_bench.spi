@@ -7,6 +7,7 @@
 :| benchmark =
     | CreateThousand
     | CreateTenThousand
+    | Append
     | Replace
     | UpdateEveryTenth
     | Select
@@ -16,12 +17,19 @@
     | Startup
     | Memory
 
+:| arm =
+    | Hybrid
+    | Erased
+    | Script
+
 :| framework =
-    | Ours
+    | Ours :: arm -> framework
     | Leptos
     | Vanilla
+    | Solid
+    | Svelte
 
-:== measurement = { mean_ms : i64; stddev_ms : i64 }
+:== measurement = { mean_cms : i64; stddev_cms : i64 }
 
 :== row = { operation : benchmark; ours : measurement; leptos : measurement; vanilla : measurement }
 
@@ -30,18 +38,18 @@
     | WithinRange :: i64 -> row_verdict
     | Loss :: i64 -> row_verdict
 
-:~ range_lo (m : measurement) : i64 = m.mean_ms - m.stddev_ms
+:~ range_lo (m : measurement) : i64 = m.mean_cms - m.stddev_cms
 
-:~ range_hi (m : measurement) : i64 = m.mean_ms + m.stddev_ms
+:~ range_hi (m : measurement) : i64 = m.mean_cms + m.stddev_cms
 
 :~ judge (r : row) : row_verdict =
-    := ours = r.ours.mean_ms
+    := ours = r.ours.mean_cms
     := lo = range_lo r.leptos
     := hi = range_hi r.leptos
     ? ours < lo
     ?> Better (lo - ours)
     |? ours <= hi
-    ?> WithinRange (r.leptos.mean_ms - ours)
+    ?> WithinRange (r.leptos.mean_cms - ours)
     |: Loss (ours - hi)
 
 :~ is_loss (v : row_verdict) : bool =
@@ -57,6 +65,7 @@
     ?= b ?|
     | CreateThousand => "create 1k"
     | CreateTenThousand => "create 10k"
+    | Append => "append 1k"
     | Replace => "replace all"
     | UpdateEveryTenth => "update every 10th"
     | Select => "select row"
@@ -66,39 +75,367 @@
     | Startup => "startup"
     | Memory => "memory"
 
+:~ arm_name (a : arm) : string =
+    ?= a ?|
+    | Hybrid => "hybrid"
+    | Erased => "erased"
+    | Script => "script"
+
 :~ framework_name (f : framework) : string =
     ?= f ?|
-    | Ours => "ours"
+    | Ours a => "ours " ++# arm_name a
     | Leptos => "leptos"
     | Vanilla => "vanilla"
+    | Solid => "solid"
+    | Svelte => "svelte"
 
 :~ verdict_word (v : row_verdict) : string =
     ?= v ?|
-    | Better ms => "better by " ++# sm'.show ms ++# "ms"
-    | WithinRange ms => "within range, " ++# sm'.show ms ++# "ms vs leptos mean"
-    | Loss ms => "loss by " ++# sm'.show ms ++# "ms"
+    | Better ms => "better by " ++# sm'.show ms ++# " hundredths of a ms"
+    | WithinRange ms => "within range, " ++# sm'.show ms ++# " hundredths of a ms vs leptos mean"
+    | Loss ms => "loss by " ++# sm'.show ms ++# " hundredths of a ms"
+
+:~ ms (mean : i64) (sd : i64) : measurement = { mean_cms = mean * 100i64; stddev_cms = sd * 100i64 }
+
+:~ ms_c (mean : i64) (sd : i64) : measurement = { mean_cms = mean; stddev_cms = sd }
+
+:~ select_row () : row = { operation = Select; ours = ms 10i64 2i64; leptos = ms 30i64 5i64; vanilla = ms 8i64 1i64 }
+
+:~ swap_row () : row = { operation = Swap; ours = ms 52i64 3i64; leptos = ms 50i64 5i64; vanilla = ms 40i64 2i64 }
+
+:~ clear_row () : row = { operation = Clear; ours = ms 20i64 2i64; leptos = ms 40i64 5i64; vanilla = ms 15i64 1i64 }
+
+:~ create_row () : row =
+    { operation = CreateTenThousand; ours = ms 400i64 10i64; leptos = ms 300i64 20i64; vanilla = ms 250i64 5i64 }
+
+:== op_stat = { mean : f64; sd : f64; ok : bool; crossings : i32 }
+
+:== op_stats =
+    {
+        create1k : op_stat; replace1k : op_stat; update10th1k : op_stat; select1k : op_stat; swap1k : op_stat
+        remove1k : op_stat; create10k : op_stat; append1k : op_stat; clear1k : op_stat
+    }
+
+:== done_line = { impl : string; ua : string; ops : op_stats }
+
+:~ framework_of (name : string) : option framework =
+    ? name = "vanilla"
+    ?> Some Vanilla
+    |? sm'.starts_with "leptos" name
+    ?> Some Leptos
+    |? name = "html_ui-hybrid"
+    ?> Some (Ours Hybrid)
+    |? name = "html_ui-erased"
+    ?> Some (Ours Erased)
+    |? name = "html_ui-js"
+    ?> Some (Ours Script)
+    |? name = "solid"
+    ?> Some Solid
+    |? name = "svelte"
+    ?> Some Svelte
+    |: None
+
+:~ centi (x : f64) : i64 = conv (x * 100f64 + 0.5f64)
+
+:~ stat_of (o : op_stats) (b : benchmark) : option op_stat =
+    ?= b ?|
+    | CreateThousand => Some o.create1k
+    | CreateTenThousand => Some o.create10k
+    | Append => Some o.append1k
+    | Replace => Some o.replace1k
+    | UpdateEveryTenth => Some o.update10th1k
+    | Select => Some o.select1k
+    | Swap => Some o.swap1k
+    | Remove => Some o.remove1k
+    | Clear => Some o.clear1k
+    | Startup => None
+    | Memory => None
+
+:~ measured (o : op_stats) (b : benchmark) : option measurement =
+    ?= stat_of o b ?|
+    | Some st => ? st.ok ?> Some { mean_cms = centi st.mean; stddev_cms = centi st.sd } |: None
+    | None => None
+
+:~ read_line (line : string) : option (framework * op_stats) =
+    := tag = "BENCH-DONE "
+    ? sm'.starts_with tag line
+    ?>
+        := n : i32 = sm'.length tag
+        := rest = sm'.substring n ((sm'.length line : i32) - n) line
+        := d : done_line = json.decode rest
+        ?= framework_of d.impl ?|
+        | Some f => Some (f, d.ops)
+        | None => None
+    |: None
+
+:~ row_of (b : benchmark) (ours : op_stats) (leptos : op_stats) (vanilla : op_stats) : option row =
+    ?= measured ours b, measured leptos b, measured vanilla b ?|
+    | Some o, Some l, Some v => Some { operation = b; ours = o; leptos = l; vanilla = v }
+    | _ => None
+
+:~ hybrid_line () : string =
+    "BENCH-DONE {\"impl\":\"html_ui-hybrid\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64"
+    ++# ") AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{"
+    ++# "\"create1k\":{\"mean\":360.2,\"sd\":16.07,\"ok\":true,\"crossings\":1},\"replace1k\":{\"mean\""
+    ++# ":393.6,\"sd\":15.09,\"ok\":true,\"crossings\":1},\"update10th1k\":{\"mean\":74,\"sd\":13.11,"
+    ++# "\"ok\":true,\"crossings\":1},\"select1k\":{\"mean\":31.4,\"sd\":17,\"ok\":true,\"crossings\":1"
+    ++# "},\"swap1k\":{\"mean\":61.7,\"sd\":11.12,\"ok\":true,\"crossings\":1},\"remove1k\":{\"mean\":6"
+    ++# "0.5,\"sd\":12.83,\"ok\":true,\"crossings\":1},\"create10k\":{\"mean\":4421.9,\"sd\":246.54,\""
+    ++# "ok\":true,\"crossings\":1},\"append1k\":{\"mean\":438.4,\"sd\":16.11,\"ok\":true,\"crossings"
+    ++# "\":1},\"clear1k\":{\"mean\":80.1,\"sd\":12.09,\"ok\":true,\"crossings\":1}}}"
+
+:~ leptos_line () : string =
+    "BENCH-DONE {\"impl\":\"leptos-0.9.0-rc1-nightly\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Li"
+    ++# "nux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.1"
+    ++# "5\",\"ops\":{\"create1k\":{\"mean\":317.7,\"sd\":8.71,\"ok\":true,\"crossings\":0},\"replace1k"
+    ++# "\":{\"mean\":364.7,\"sd\":15.38,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":68,\"s"
+    ++# "d\":17.83,\"ok\":true,\"crossings\":0},\"select1k\":{\"mean\":35.8,\"sd\":12.94,\"ok\":true,\""
+    ++# "crossings\":0},\"swap1k\":{\"mean\":45.7,\"sd\":15.22,\"ok\":true,\"crossings\":0},\"remove1"
+    ++# "k\":{\"mean\":68.6,\"sd\":18.12,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":3582.6,\""
+    ++# "sd\":168.02,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":377.5,\"sd\":23.47,\"ok\":tru"
+    ++# "e,\"crossings\":0},\"clear1k\":{\"mean\":67,\"sd\":13.56,\"ok\":true,\"crossings\":0}}}"
+
+:~ vanilla_line () : string =
+    "BENCH-DONE {\"impl\":\"vanilla\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Apple"
+    ++# "WebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{\"create"
+    ++# "1k\":{\"mean\":268.2,\"sd\":17.78,\"ok\":true,\"crossings\":0},\"replace1k\":{\"mean\":285.4,"
+    ++# "\"sd\":28.61,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":64.4,\"sd\":14.17,\"ok\":"
+    ++# "true,\"crossings\":0},\"select1k\":{\"mean\":54.6,\"sd\":9.05,\"ok\":true,\"crossings\":0},\""
+    ++# "swap1k\":{\"mean\":66.8,\"sd\":9.11,\"ok\":true,\"crossings\":0},\"remove1k\":{\"mean\":78.5,"
+    ++# "\"sd\":20.65,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":2546.3,\"sd\":62.76,\"ok\":t"
+    ++# "rue,\"crossings\":0},\"append1k\":{\"mean\":277.5,\"sd\":20.7,\"ok\":true,\"crossings\":0},\""
+    ++# "clear1k\":{\"mean\":37.2,\"sd\":10.28,\"ok\":true,\"crossings\":0}}}"
+
+:~ script_line () : string =
+    "BENCH-DONE {\"impl\":\"html_ui-js\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Ap"
+    ++# "pleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{\"cre"
+    ++# "ate1k\":{\"mean\":303.5,\"sd\":22.45,\"ok\":true,\"crossings\":0},\"replace1k\":{\"mean\":362"
+    ++# ".3,\"sd\":42.45,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":72.8,\"sd\":16.23,\"o"
+    ++# "k\":true,\"crossings\":0},\"select1k\":{\"mean\":65.5,\"sd\":43.6,\"ok\":true,\"crossings\":0"
+    ++# "},\"swap1k\":{\"mean\":73.5,\"sd\":16.59,\"ok\":true,\"crossings\":0},\"remove1k\":{\"mean\":7"
+    ++# "0,\"sd\":9.47,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":157.9,\"sd\":47.56,\"ok\":t"
+    ++# "rue,\"crossings\":0},\"append1k\":{\"mean\":97.3,\"sd\":46.03,\"ok\":false,\"crossings\":0},"
+    ++# "\"clear1k\":{\"mean\":40.7,\"sd\":32.81,\"ok\":false,\"crossings\":0}}}"
+
+:~ hybrid17_line () : string =
+    "BENCH-DONE {\"impl\":\"html_ui-hybrid\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_"
+    ++# "64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"op"
+    ++# "s\":{\"create1k\":{\"mean\":387.5,\"sd\":9.89,\"ok\":true,\"crossings\":1},\"replace1k\":{\""
+    ++# "mean\":446,\"sd\":34.42,\"ok\":true,\"crossings\":1},\"update10th1k\":{\"mean\":77.2,\"sd\""
+    ++# ":15.03,\"ok\":true,\"crossings\":1},\"select1k\":{\"mean\":49.7,\"sd\":11.49,\"ok\":true,\""
+    ++# "crossings\":1},\"swap1k\":{\"mean\":65.8,\"sd\":13.05,\"ok\":true,\"crossings\":1},\"remov"
+    ++# "e1k\":{\"mean\":72.6,\"sd\":16.42,\"ok\":true,\"crossings\":1},\"create10k\":{\"mean\":4444"
+    ++# ".7,\"sd\":231.25,\"ok\":true,\"crossings\":1},\"append1k\":{\"mean\":452,\"sd\":38.44,\"ok\""
+    ++# ":true,\"crossings\":1},\"clear1k\":{\"mean\":81,\"sd\":9.27,\"ok\":true,\"crossings\":1}}}"
+
+:~ leptos17_line () : string =
+    "BENCH-DONE {\"impl\":\"leptos-0.9.0-rc1-nightly\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; "
+    ++# "Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605"
+    ++# ".1.15\",\"ops\":{\"create1k\":{\"mean\":367.3,\"sd\":47.71,\"ok\":true,\"crossings\":0},\"re"
+    ++# "place1k\":{\"mean\":404.7,\"sd\":30.61,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"me"
+    ++# "an\":79.2,\"sd\":14.93,\"ok\":true,\"crossings\":0},\"select1k\":{\"mean\":42.8,\"sd\":16.6"
+    ++# "5,\"ok\":true,\"crossings\":0},\"swap1k\":{\"mean\":53.2,\"sd\":15.12,\"ok\":true,\"crossin"
+    ++# "gs\":0},\"remove1k\":{\"mean\":93,\"sd\":14.93,\"ok\":true,\"crossings\":0},\"create10k\":{"
+    ++# "\"mean\":4028.8,\"sd\":347.21,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":362,\"sd\""
+    ++# ":16.69,\"ok\":true,\"crossings\":0},\"clear1k\":{\"mean\":65.9,\"sd\":14.41,\"ok\":true,\"c"
+    ++# "rossings\":0}}}"
+
+:~ vanilla17_line () : string =
+    "BENCH-DONE {\"impl\":\"vanilla\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64) App"
+    ++# "leWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{\"cr"
+    ++# "eate1k\":{\"mean\":280.7,\"sd\":24.96,\"ok\":true,\"crossings\":0},\"replace1k\":{\"mean\":"
+    ++# "288.9,\"sd\":26.71,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":61.9,\"sd\":14."
+    ++# "75,\"ok\":true,\"crossings\":0},\"select1k\":{\"mean\":48.3,\"sd\":9.33,\"ok\":true,\"cross"
+    ++# "ings\":0},\"swap1k\":{\"mean\":54.3,\"sd\":10.12,\"ok\":true,\"crossings\":0},\"remove1k\":"
+    ++# "{\"mean\":75.7,\"sd\":9.38,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":2641.2,\"sd"
+    ++# "\":58.72,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":301.9,\"sd\":26.82,\"ok\":true"
+    ++# ",\"crossings\":0},\"clear1k\":{\"mean\":35.2,\"sd\":4.28,\"ok\":true,\"crossings\":0}}}"
+
+:~ solid17_line () : string =
+    "BENCH-DONE {\"impl\":\"solid\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Apple"
+    ++# "WebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{\"crea"
+    ++# "te1k\":{\"mean\":284.6,\"sd\":19.55,\"ok\":true,\"crossings\":0},\"replace1k\":{\"mean\":28"
+    ++# "8.6,\"sd\":14.25,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":83.8,\"sd\":26.5,"
+    ++# "\"ok\":true,\"crossings\":0},\"select1k\":{\"mean\":44.3,\"sd\":15.52,\"ok\":true,\"crossin"
+    ++# "gs\":0},\"swap1k\":{\"mean\":71.6,\"sd\":9.48,\"ok\":true,\"crossings\":0},\"remove1k\":{\"m"
+    ++# "ean\":77.9,\"sd\":16.04,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":2675.3,\"sd\":"
+    ++# "98.8,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":303.4,\"sd\":31.58,\"ok\":true,\"c"
+    ++# "rossings\":0},\"clear1k\":{\"mean\":38.4,\"sd\":7.27,\"ok\":true,\"crossings\":0}}}"
+
+:~ svelte17_line () : string =
+    "BENCH-DONE {\"impl\":\"svelte\",\"ua\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Appl"
+    ++# "eWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15\",\"ops\":{\"cre"
+    ++# "ate1k\":{\"mean\":295.2,\"sd\":28.15,\"ok\":true,\"crossings\":0},\"replace1k\":{\"mean\":2"
+    ++# "81.5,\"sd\":16.6,\"ok\":true,\"crossings\":0},\"update10th1k\":{\"mean\":77.7,\"sd\":9.98,"
+    ++# "\"ok\":true,\"crossings\":0},\"select1k\":{\"mean\":40.3,\"sd\":8.03,\"ok\":true,\"crossing"
+    ++# "s\":0},\"swap1k\":{\"mean\":61,\"sd\":14.17,\"ok\":true,\"crossings\":0},\"remove1k\":{\"mea"
+    ++# "n\":76.6,\"sd\":13.22,\"ok\":true,\"crossings\":0},\"create10k\":{\"mean\":2777.8,\"sd\":82"
+    ++# ".13,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":324.8,\"sd\":25.25,\"ok\":true,\"cr"
+    ++# "ossings\":0},\"clear1k\":{\"mean\":42.2,\"sd\":7.7,\"ok\":true,\"crossings\":0}}}"
+
+:~ suite () : list benchmark = [ CreateThousand; Replace; UpdateEveryTenth; Select; Swap; Remove; CreateTenThousand; Append; Clear ]
+
+:| memory_phase =
+    | AtLoad
+    | ThousandRows
+    | FiveCycles
+    | AfterSuite
+
+:== memory_sample = { phase : memory_phase; anon_kb : i64; rss_kb : i64 }
+
+:== kb_box = { kb : f64 }
+
+:== startup_stat = { mount_ms : f64; fcp_ms : f64 }
+
+:== startup_line = { impl : string; startup : startup_stat }
+
+:~ phase_of (word : string) : option memory_phase =
+    ? word = "ready"
+    ?> Some AtLoad
+    |? word = "run1k"
+    ?> Some ThousandRows
+    |? word = "cycles5"
+    ?> Some FiveCycles
+    |? word = "after"
+    ?> Some AfterSuite
+    |: None
+
+:~ kb_after (key : string) (field : string) : option i64 =
+    ? sm'.starts_with key field
+    ?>
+        := n : i32 = sm'.length key
+        := box : kb_box = json.decode ("{\"kb\":" ++# sm'.substring n ((sm'.length field : i32) - n) field ++# "}")
+        Some (conv (box.kb + 0.5f64) : i64)
+    |: None
+
+:~ read_memory (line : string) : option memory_sample =
+    ? sm'.starts_with "MEM-SAMPLE " line
+    ?>
+        := phase = phase_of (sm'.split_part line " " 1)
+        := anon = kb_after "anon_kb=" (sm'.split_part line " " 2)
+        := rss = kb_after "rss_kb=" (sm'.split_part line " " 3)
+        ?= phase, anon, rss ?|
+        | Some p, Some a, Some r => Some { phase = p; anon_kb = a; rss_kb = r }
+        | _ => None
+    |: None
+
+:~ retained (load : memory_sample) (after : memory_sample) : i64 = after.anon_kb - load.anon_kb
+
+:~ read_startup (line : string) : option (framework * startup_stat) =
+    := tag = "BENCH-DONE "
+    ? sm'.starts_with tag line
+    ?>
+        := n : i32 = sm'.length tag
+        := d : startup_line = json.decode (sm'.substring n ((sm'.length line : i32) - n) line)
+        ?= framework_of d.impl ?|
+        | Some f => Some (f, d.startup)
+        | None => None
+    |: None
+
+:~ measured_in (line : string) (b : benchmark) : option measurement =
+    ?= read_line line ?|
+    | Some (_, o) => measured o b
+    | None => None
+
+:~ row_from (b : benchmark) (ours : string) (leptos : string) (vanilla : string) : option row =
+    ?= read_line ours, read_line leptos, read_line vanilla ?|
+    | Some (_, o), Some (_, l), Some (_, v) => row_of b o l v
+    | _ => None
+
+:~ add_row (ours : string) (leptos : string) (vanilla : string) (acc : list row) (b : benchmark) : list row =
+    ?= row_from b ours leptos vanilla ?|
+    | Some r => listm.append acc [ r ]
+    | None => acc
+
+:~ rows_from (ours : string) (leptos : string) (vanilla : string) : list row = suite () |> listm.fold (add_row ours leptos vanilla) []
 
 ///> rust
 :# a_row_faster_than_the_leptos_range_is_better =
-    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
-    := r = { operation = Select; ours = m 10i64 2i64; leptos = m 30i64 5i64; vanilla = m 8i64 1i64 }
-    testing.expect (judge r = Better 15i64) "ours 10 beats the leptos low edge 25 by 15ms"
-    testing.expect (is_loss (judge r) = false) "better than the range is a pass"
+    testing.expect (judge (select_row ()) = Better 1500i64) "ours 10 beats leptos low edge 25"
+    testing.expect (is_loss (judge (select_row ())) = false) "better than the range is a pass"
 
 ///> rust
 :# a_row_inside_the_leptos_range_passes =
-    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
-    := r = { operation = Swap; ours = m 52i64 3i64; leptos = m 50i64 5i64; vanilla = m 40i64 2i64 }
-    testing.expect (judge r = WithinRange (0i64 - 2i64)) "ours 52 sits inside leptos 45..55, 2ms past the mean"
-    testing.expect (is_loss (judge r) = false) "inside the range is a pass"
+    testing.expect (judge (swap_row ()) = WithinRange (0i64 - 200i64)) "ours 52 is inside leptos 45..55"
+    testing.expect (is_loss (judge (swap_row ())) = false) "inside the range is a pass"
 
 ///> rust
-:# a_slower_row_is_a_loss_and_is_listed =
-    := m = \ (mean : i64) (sd : i64) => { mean_ms = mean; stddev_ms = sd }
-    := win = { operation = Clear; ours = m 20i64 2i64; leptos = m 40i64 5i64; vanilla = m 15i64 1i64 }
-    := lose = { operation = CreateTenThousand; ours = m 400i64 10i64; leptos = m 300i64 20i64; vanilla = m 250i64 5i64 }
-    testing.expect (judge lose = Loss 80i64) "ours 400 passes the leptos high edge 320 by 80ms"
-    testing.expect (is_loss (judge lose) = true) "a loss is not a pass"
-    testing.expect (losses [ win; lose ] = [ CreateTenThousand ]) "only the losing operation is listed"
+:# a_slower_row_is_a_loss =
+    testing.expect (judge (create_row ()) = Loss 8000i64) "ours 400 passes the leptos high edge 320 by 80ms"
+    testing.expect (is_loss (judge (create_row ())) = true) "a loss is not a pass"
+
+///> rust
+:# only_the_losing_operation_is_listed =
+    testing.expect (losses [ clear_row (); create_row () ] = [ CreateTenThousand ]) "only the loss is listed"
+
+///> rust
+:# operation_and_framework_names_render =
     testing.expect (operation_name CreateTenThousand = "create 10k") "the operation name renders"
     testing.expect (framework_name Leptos = "leptos") "the framework name renders"
+
+///> rust
+:# a_real_bench_done_line_reads_into_its_arm_and_hundredths =
+    := named =
+        ?= read_line (hybrid_line ()) ?|
+        | Some (f, _) => f = Ours Hybrid
+        | None => false
+    testing.expect named "the hybrid line names its arm"
+    testing.expect (measured_in (hybrid_line ()) Remove = Some (ms_c 6050i64 1283i64)) "60.5 and 12.83 keep hundredths"
+    testing.expect (measured_in (script_line ()) Remove = Some (ms_c 7000i64 947i64)) "integer 70 reads as 7000"
+    testing.expect (measured_in "ROW not a bench line" Remove = None) "a line without the tag is not a row"
+
+///> rust
+:# a_failed_check_drops_the_measurement_and_its_row =
+    testing.expect (measured_in (script_line ()) Append = None) "failed check: no measurement"
+    testing.expect (row_from Append (script_line ()) (leptos_line ()) (vanilla_line ()) = None) "so no row"
+
+///> rust
+:# real_rows_are_judged_against_leptos =
+    ?= row_from Remove (hybrid_line ()) (leptos_line ()) (vanilla_line ()) ?|
+    | Some r => testing.expect (judge r = WithinRange 810i64) "60.50 is inside leptos 50.48..86.72"
+    | None => testing.expect false "the remove row should build"
+
+///> rust
+:# a_memory_sample_line_reads_into_its_phase_and_kilobytes =
+    testing.expect
+        (read_memory "MEM-SAMPLE ready anon_kb=125136 rss_kb=300076 procs=1" = Some { phase = AtLoad; anon_kb = 125136i64; rss_kb = 300076i64 })
+        "the at-load sample reads"
+    testing.expect (read_memory "MEM-SAMPLE later anon_kb=1 rss_kb=2 procs=1" = None) "an unknown phase is not a sample"
+    testing.expect (read_memory "BENCH-RUN hybrid pass=1 rc=0 sec=394" = None) "another line is not a sample"
+
+///> rust
+:# html_ui_keeps_more_memory_after_the_suite_than_leptos =
+    := hybrid_load = read_memory "MEM-SAMPLE ready anon_kb=125136 rss_kb=300076 procs=1"
+    := hybrid_after = read_memory "MEM-SAMPLE after anon_kb=2024628 rss_kb=2204704 procs=1"
+    := leptos_load = read_memory "MEM-SAMPLE ready anon_kb=123560 rss_kb=294632 procs=1"
+    := leptos_after = read_memory "MEM-SAMPLE after anon_kb=577336 rss_kb=758380 procs=1"
+    ?= hybrid_load, hybrid_after, leptos_load, leptos_after ?|
+    | Some a, Some b, Some c, Some d => testing.expect ((retained a b, retained c d) = (1899492i64, 453776i64)) "hybrid keeps 1.9 GB, leptos 0.45 GB"
+    | _ => testing.expect false "all four samples should read"
+
+///> rust
+:# a_done_line_reads_its_startup_and_ignores_the_ops =
+    := line = "BENCH-DONE {\"impl\":\"html_ui-hybrid\",\"ua\":\"u\",\"ops\":{},\"startup\":{\"mount_ms\":73,\"fcp_ms\":-1}}"
+    ?= read_startup line ?|
+    | Some (f, st) => testing.expect ((f = Ours Hybrid) && st.mount_ms = 73f64 && st.fcp_ms = -1f64) "the hybrid mount reads"
+    | None => testing.expect false "the startup should read"
+
+///> rust
+:# solid_and_svelte_lines_read_into_their_own_frameworks =
+    := named =
+        ?= read_line (solid17_line ()), read_line (svelte17_line ()) ?|
+        | Some (a, _), Some (b, _) => (a = Solid) && (b = Svelte)
+        | _ => false
+    testing.expect named "the bench17 solid and svelte lines name their frameworks"
+    testing.expect (measured_in (solid17_line ()) Remove = Some (ms_c 7790i64 1604i64)) "solid remove 77.9 sd 16.04"
+    testing.expect (measured_in (svelte17_line ()) Remove = Some (ms_c 7660i64 1322i64)) "svelte remove 76.6 sd 13.22"
+    testing.expect (framework_name Solid = "solid" && framework_name Svelte = "svelte") "the reference names render"
+
+///> rust
+:# bench17_hybrid_is_judged_against_leptos_on_every_operation =
+    := rows = rows_from (hybrid17_line ()) (leptos17_line ()) (vanilla17_line ())
+    testing.expect ((listm.length rows : i32) = 9i32) "all nine operations build a row"
+    testing.expect (losses rows = [ Replace; CreateTenThousand; Append; Clear ]) "pass 1 losses: replace, create 10k, append, clear"
+    ?= row_from Remove (hybrid17_line ()) (leptos17_line ()) (vanilla17_line ()) ?|
+    | Some r => testing.expect (judge r = Better 547i64) "remove 72.60 beats leptos low edge 78.07"
+    | None => testing.expect false "the remove row should build"

@@ -1,0 +1,159 @@
+:< sm'_operators
+
+:# locale_views static =
+    :< testing
+
+:== occurrence = { line : i32; col : i32; stop : i32; name : string; key : string }
+
+:== alias = { key : string; shown : string }
+
+:~ column (parts : array string) (at : i32) : string = ? at < (am'::length parts : i32) ?> am'::index at parts |: ""
+
+:~ whole (text : string) : option i32 = text |> sm'::trim |> convert::try_convert
+
+:~ number (text : string) : i32 = whole text |> optionm'::default_value 0i32
+
+:~ occurrence_of_row (row : string) : list occurrence =
+    := parts = sm'::split "\t" row |> array
+    := key = column parts 9i32
+    ? key = "" || column parts 0i32 = "binding_id"
+    ?> []
+    |: [ { line = number (column parts 4i32); col = number (column parts 5i32); stop = number (column parts 6i32); name = column parts 2i32; key = key } ]
+
+:~ occurrences_of (tsv : string) : list occurrence =
+    sm'::split_list "\n" tsv |> listm::fold (\ acc row => listm::append acc (occurrence_of_row row)) []
+
+:~ alias_of (j : json_tree::json) : list alias =
+    := key = json_tree::field_string "key" j
+    := shown = json_tree::field_string "alias" j
+    ? key = "" || shown = "" ?> [] |: [ { key = key; shown = shown } ]
+
+:~ aliases_of (json : string) : list alias =
+    ?= json_tree::parse json ?|
+    | Some root => json_tree::field_array "entries" root |> listm::fold (\ acc j => listm::append acc (alias_of j)) []
+    | None => []
+
+:~ ^ shown_for (key : string) (aliases : list alias) : option string =
+    ?= aliases ?|
+    | a :: rest => ? a::key = key ?> Some a::shown |: shown_for key rest
+    | [] => None
+
+:~ span_of (text : string) (o : occurrence) : string = sm'::substring (o::col - 1i32) (o::stop - o::col) text
+
+:~ replaced (text : string) (o : occurrence) (shown : string) : string =
+    := before = sm'::substring 0i32 (o::col - 1i32) text
+    := after = sm'::substring (o::stop - 1i32) ((sm'::length text : i32) - o::stop + 1i32) text
+    sm'::concat_list "" [ before; shown; after ]
+
+:~ apply_one (aliases : list alias) (text : string) (o : occurrence) : string =
+    ?= shown_for o::key aliases ?|
+    | Some shown => ? span_of text o = o::name ?> replaced text o shown |: text
+    | None => text
+
+:~ ^ insert_by_col (o : occurrence) (xs : list occurrence) : list occurrence =
+    ?= xs ?|
+    | [] => [ o ]
+    | x :: rest => ? o::col <= x::col ?> o :: xs |: x :: insert_by_col o rest
+
+:~ by_col (xs : list occurrence) : list occurrence = listm::fold (\ acc (o : occurrence) => insert_by_col o acc) [] xs
+
+:~ on_line (n : i32) (occs : list occurrence) : list occurrence =
+    occs |> listm'::filter (\ (o : occurrence) => o::line = n) |> by_col |> listm::rev
+
+:~ line_view (aliases : list alias) (occs : list occurrence) (n : i32) (text : string) : string =
+    on_line n occs |> listm::fold (apply_one aliases) text
+
+:~ ^ lines_view (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string) : list string =
+    ?= lines ?|
+    | text :: rest => lines_view aliases occs (n + 1i32) rest (line_view aliases occs n text :: acc)
+    | [] => listm::rev acc
+
+:= locale_view (source : string) (tsv : string) (json : string) : string =
+    := lines = sm'::split_list "\n" source
+    lines_view (aliases_of json) (occurrences_of tsv) 1i32 lines [] |> sm'::concat_list "\n"
+
+:~ ^ mismatched_spans (lines : list string) (occs : list occurrence) (n : i32) (count : i32) : i32 =
+    ?= lines ?|
+    | text :: rest =>
+        := bad = on_line n occs |> listm'::filter (\ (o : occurrence) => span_of text o <> o::name) |> listm::length
+        mismatched_spans rest occs (n + 1i32) (count + (bad : i32))
+    | [] => count
+
+:= span_mismatches (source : string) (tsv : string) : i32 =
+    mismatched_spans (sm'::split_list "\n" source) (occurrences_of tsv) 1i32 0i32
+
+:= locale_presentations (source : string) (tsv : string) (tables : list (string * string)) : markup::markup =
+    := section = \ ((label, text) : string * string) => markup::concat [ markup::element "h2" [] (markup::escape label); markup::element "pre" [] (markup::element "code" [] (markup::escape text)) ]
+    := views = listm::map (\ ((locale, json) : string * string) => locale, locale_view source tsv json) tables
+    markup::concat (listm::map section (("canonical", source) :: views))
+
+:~ restore_one (aliases : list alias) (text : string) (o : occurrence) : string =
+    ?= shown_for o::key aliases ?|
+    | Some shown =>
+        := at = { line = o::line; col = o::col; stop = o::col + (sm'::length shown : i32); name = shown; key = o::key }
+        ? span_of text at = shown ?> replaced text at o::name |: text
+    | None => text
+
+:~ line_canonical (aliases : list alias) (occs : list occurrence) (n : i32) (text : string) : string =
+    on_line n occs |> listm::rev |> listm::fold (restore_one aliases) text
+:~ ^ lines_canonical (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string) : list string =
+    ?= lines ?|
+    | text :: rest => lines_canonical aliases occs (n + 1i32) rest (line_canonical aliases occs n text :: acc)
+    | [] => listm::rev acc
+
+:= canonical_of (view : string) (tsv : string) (json : string) : string =
+    lines_canonical (aliases_of json) (occurrences_of tsv) 1i32 (sm'::split_list "\n" view) [] |> sm'::concat_list "\n"
+
+:= round_trips (source : string) (tsv : string) (json : string) : bool =
+    canonical_of (locale_view source tsv json) tsv json = source
+:~ sample_row () : string = "id\tpattern_var\tlaw\tf.spi\t1\t11\t14\tdef\tinternal\tm/f/pattern_var:law#0\th"
+
+:~ sample_json () : string = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"lei\"}]}"
+
+///> rust
+:# a_binding_row_reads_as_a_positioned_occurrence =
+    ?= occurrence_of_row (sample_row ()) ?|
+    | [ o ] => (o::line, o::col, o::stop, o::name) |> _assert_eq (1i32, 11i32, 14i32, "law")
+    | _ => _assert_eq 1i32 0i32
+
+///> rust
+:# the_header_row_and_unkeyed_rows_are_skipped =
+    (occurrence_of_row "binding_id\tkind\tname", occurrence_of_row "x\tprim\tbool\tf.spi\t1\t1\t5\tuse\texternal\t\t")
+    |> _assert_eq ([], [])
+
+///> rust
+:# an_aliased_span_is_replaced_and_the_rest_of_the_line_kept =
+    locale_view ":= f (n) (law) = law n" (sample_row ()) (sample_json ()) |> _assert_eq ":= f (n) (lei) = law n"
+
+///> rust
+:# a_span_that_does_not_name_its_row_is_left_alone =
+    (locale_view ":= f (n) (lax) = 0" (sample_row ()) (sample_json ()), span_mismatches ":= f (n) (lax) = 0" (sample_row ()))
+    |> _assert_eq (":= f (n) (lax) = 0", 1i32)
+
+///> rust
+:# presentations_show_the_canonical_source_first_then_each_locale_view =
+    := page = markup::markup_text (locale_presentations ":= f (n) (law) = law n" (sample_row ()) [ "pt", sample_json () ])
+    (sm'::contains "canonical</h2>" page, sm'::contains "pt</h2>" page, sm'::contains "(lei) = law n" page, sm'::contains "(law) = law n" page)
+    |> _assert_eq (!+, !+, !+, !+)
+
+:~ two_rows () : string =
+    sm'::concat_list "\n" [ sample_row (); "id\tpattern_var\tn\tf.spi\t1\t7\t8\tdef\tinternal\tm/f/pattern_var:n#0\th"; "id\tpattern_var\tlaw\tf.spi\t1\t18\t21\tuse\tinternal\tm/f/pattern_var:law#0\th" ]
+
+:~ two_json () : string = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"lei\"},{\"key\":\"m/f/pattern_var:n#0\",\"alias\":\"número\"}]}"
+
+///> rust
+:# a_locale_view_maps_back_to_the_canonical_source_byte_equal =
+    := source = ":= f (n) (law) = law n"
+    (locale_view source (two_rows ()) (two_json ()), round_trips source (two_rows ()) (two_json ()), round_trips source (sample_row ()) (sample_json ()))
+    |> _assert_eq (":= f (número) (lei) = lei n", !+, !+)
+
+///> rust
+:# a_korean_alias_round_trips_and_keeps_the_rest_of_the_line =
+    := ko = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"법칙\"}]}"
+    := source = ":= f (n) (law) = law n"
+    (locale_view source (sample_row ()) ko, round_trips source (two_rows ()) ko)
+    |> _assert_eq (":= f (n) (법칙) = law n", !+)
+
+///> rust
+:# restoring_leaves_text_that_was_not_projected =
+    canonical_of ":= f (lei) (lax) = 0" (sample_row ()) (sample_json ()) |> _assert_eq ":= f (lei) (lax) = 0"

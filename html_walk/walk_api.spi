@@ -15,9 +15,17 @@
 
 := slurped (path : string) : string = slurp path
 
-///> rust
-:# a_lowercase_readme_renders_and_a_missing_folder_is_refused =
+:~ fresh_dir () : string =
     := dir = file_system.get_temp_path () </> ("html-walk-test-" ++# (guid.new_raw_guid () |> guid.to_string))
     $'std::fs::create_dir_all(&*!dir).unwrap()' : ()
-    file_system.write_all_text (dir </> "readme.md") "# lower\r\n"
+    dir
+
+:~ readme_dir (text : string) : string =
+    := dir = fresh_dir ()
+    file_system.write_all_text (dir </> "readme.md") text
+    dir
+
+///> rust
+:# a_lowercase_readme_renders_and_a_missing_folder_is_refused =
+    := dir = readme_dir "# lower\r\n"
     (readme dir, refusal dir, refusal (dir </> "missing") <> "") |> _assert_eq ((!+, "# lower"), "", !+)

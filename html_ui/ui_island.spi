@@ -1,0 +1,188 @@
+///- --package .
+:# ui_island static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+:< ui_dom_web
+
+:! island p = { name : string; props : p }
+
+:= island_of \* p. (name : string) (props : p) : island p = island { name = name; props = props }
+
+:= island_name \* p. ((island i) : island p) : string = i::name
+
+:= island_attrs \* p. ((island i) : island p) : list (string * string) =
+    [ ("data-island", i::name); ("data-props", json::encode i::props) ]
+
+:= props_text (attrs : list (string * string)) : option string =
+    attrs |> listm::fold (\ acc (k, v) => ? k = "data-props" ?> Some v |: acc) None
+
+:== counter_props = { start : i32; label : string }
+
+:= counter_back (attrs : list (string * string)) : option counter_props =
+    ?= props_text attrs ?|
+    | Some text =>
+        := back : counter_props = json::decode text
+        Some back
+    | None => None
+
+///> rust
+///> typescript
+:# island_props_round_trip_through_the_markup_attributes =
+    := props = { start = 3i32; label = "clicks" }
+    island_of "counter" props |> island_attrs |> counter_back |> _assert_eq (Some props)
+
+///> rust
+///> typescript
+:# an_island_names_itself_and_carries_its_props_in_data_attributes =
+    := attrs = island_attrs (island_of "counter" { start = 0i32; label = "" })
+    (listm::map fst attrs, island_name (island_of "counter" 1i32))
+    |> _assert_eq ([ "data-island"; "data-props" ], "counter")
+
+///> rust
+///> typescript
+:# markup_without_props_decodes_to_nothing =
+    counter_back [ ("data-island", "counter") ] |> _assert_eq (None : option counter_props)
+
+:= subject_of (op : dom_op) : option i32 =
+    ?= op ?|
+    | Create (i, _) => Some i
+    | CreateText (i, _) => Some i
+    | SetAttr (i, _, _) => Some i
+    | Append (_, i) => Some i
+    | SetText (i, _) => Some i
+    | Listen (i, _) => Some i
+    | SetValue (i, _) => Some i
+    | ListenInput (i, _) => Some i
+    | ListenChange (i, _) => Some i
+    | ListenKey (i, _) => Some i
+    | ListenWheel (i, _) => Some i
+    | ListenEdge (i, _) => Some i
+    | Remove (i, _) => Some i
+    | InsertBefore (_, i, _) => Some i
+    | ClaimElement (_, _, i, _) => Some i
+    | ClaimText (_, _, i, _) => Some i
+    | ClaimKeyed (_, _, i, _) => Some i
+    | CloneTemplate (_, _, i) => Some i
+    | RemoveAttr (i, _) => Some i
+    | DefineTemplate _ => None
+
+:= parent_link (op : dom_op) : option (i32 * i32) =
+    ?= op ?|
+    | Append (p, i) => Some (p, i)
+    | InsertBefore (p, i, _) => Some (p, i)
+    | ClaimElement (p, _, i, _) => Some (p, i)
+    | ClaimText (p, _, i, _) => Some (p, i)
+    | ClaimKeyed (p, _, i, _) => Some (p, i)
+    | CloneTemplate (p, _, i) => Some (p, i)
+    | _ => None
+
+:= grown (inside : dict::set i32) (op : dom_op) : dict::set i32 =
+    ?= parent_link op ?|
+    | Some (p, i) ?& dict::set_has p inside => dict::set_add i inside
+    | _ => inside
+
+:~ ^ inside_of (inside : dict::set i32) (plan : list dom_op) : dict::set i32 =
+    := next = listm::fold grown inside plan
+    ? dict::set_count next = dict::set_count inside ?> next |: inside_of next plan
+
+:= island_plan (roots : list i32) (plan : list dom_op) : list dom_op =
+    := seed = listm::fold (\ s r => dict::set_add r s) (dict::set_empty ()) roots
+    := inside = inside_of seed plan
+    plan |> listm'::filter (\ op => ?= subject_of op ?| Some i => dict::set_has i inside | None => !+)
+
+:= parent_of (plan : list dom_op) (child : i32) : option i32 =
+    (None, plan) ||> listm::fold \ found (op : dom_op) =>
+        ?= found ?|
+        | Some _ => found
+        | None => ?= parent_link op ?| Some (p, c) ?& c = child => Some p | _ => None
+
+:~ ^ climb (plan : list dom_op) (id : i32) (acc : dict::set i32) : dict::set i32 =
+    ?= parent_of plan id ?|
+    | Some p ?& not (dict::set_has p acc) => climb plan p (dict::set_add p acc)
+    | _ => acc
+
+:= is_claim (op : dom_op) : bool =
+    ?= op ?|
+    | ClaimElement _ => !+
+    | ClaimText _ => !+
+    | ClaimKeyed _ => !+
+    | _ => !-
+
+:= island_hydrate_plan (roots : list i32) (plan : list dom_op) : list dom_op =
+    := ups = (dict::set_empty (), roots) ||> listm::fold \ acc (r : i32) => climb plan r acc
+    := seed = listm::fold (\ s r => dict::set_add r s) (dict::set_empty ()) roots
+    := inside = inside_of seed plan
+    plan
+    |> listm'::filter (\ op =>
+        ?= subject_of op ?|
+        | Some i => dict::set_has i inside || (is_claim op && dict::set_has i ups)
+        | None => !+)
+
+:= hydrate_islands \* m. (g : graph m) (st : mounted m) (t : dom_table) (roots : list i32) : app_state m * list hydration_mismatch =
+    := s = new_state g st t
+    := ops = island_hydrate_plan roots (hydrate_plan st)
+    := found = hydrate_all t ops
+    listm::iter (mark t) ops
+    delegate s
+    s, found
+
+:= two_island_page () : list dom_op =
+    [
+        ClaimElement (0i32, 0i32, 1i32, "div")
+        ClaimElement (1i32, 0i32, 2i32, "button")
+        Listen (2i32, 0i32)
+        ClaimElement (0i32, 1i32, 3i32, "p")
+        ClaimText (3i32, 0i32, 4i32, "static")
+        ClaimElement (0i32, 2i32, 5i32, "section")
+        Create (6i32, "span")
+        Append (5i32, 6i32)
+    ]
+
+///> rust
+///> typescript
+:# only_the_island_subtrees_hydrate_and_the_static_part_is_left_alone =
+    island_plan [ 1i32; 5i32 ] (two_island_page ())
+    |> _assert_eq
+        [
+            ClaimElement (0i32, 0i32, 1i32, "div")
+            ClaimElement (1i32, 0i32, 2i32, "button")
+            Listen (2i32, 0i32)
+            ClaimElement (0i32, 2i32, 5i32, "section")
+            Create (6i32, "span")
+            Append (5i32, 6i32)
+        ]
+
+///> rust
+///> typescript
+:# a_child_appended_before_its_parent_still_counts_as_inside_the_island =
+    := plan = [ Create (7i32, "li"); Append (8i32, 7i32); Create (8i32, "ul"); Append (5i32, 8i32); Create (9i32, "b") ]
+    island_plan [ 5i32 ] plan
+    |> _assert_eq [ Create (7i32, "li"); Append (8i32, 7i32); Create (8i32, "ul"); Append (5i32, 8i32) ]
+
+///> rust
+///> typescript
+:# a_page_with_no_island_roots_hydrates_nothing =
+    island_plan [] (two_island_page ()) |> _assert_eq ([] : list dom_op)
+
+:= island_page () : view probe_model flow =
+    el (Basic DivTag) [] [ el (Basic ParaTag) [] [ text "static" ]; clicker_view () ]
+
+:= island_hydrated () : i32 * i32 * string * i32 =
+    := g = probe_graph ()
+    := v = island_page ()
+    := st = mount g 0i32 v (start ())
+    := client = new_table (ssr_root (rendered_text g v))
+    := _, misses = hydrate_islands g st client [ 4i32 ]
+    click_node (node_at client 7i32)
+    (listm::length misses : i32), creates (), text_of (node_at client 6i32),
+    (listm::length (island_hydrate_plan [ 4i32 ] (hydrate_plan st)) : i32)
+
+///> rust
+:# only_the_island_subtree_and_its_ancestor_claims_hydrate_and_its_click_patches_with_zero_creates =
+    := full = listm::length (hydrate_plan (mount (probe_graph ()) 0i32 (island_page ()) (start ()))) : i32
+    := misses, made, shown, kept = island_hydrated ()
+    (misses, made, shown, kept < full) |> _assert_eq (0i32, 0i32, "1", !+)

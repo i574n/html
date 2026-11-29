@@ -1,0 +1,295 @@
+///- --package .
+:# ui_markdown static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+
+:| md_block =
+    | MdPara : string
+    | MdItem : string
+    | MdHead : string
+    | MdQuote : string
+    | MdCode : string
+    | MdRow : bool * list string
+
+:== md_state = { blocks : list md_block; para : list string; code : list string; fenced : bool }
+
+:= pieces (sep : string) (s : string) : list string =
+    := xs = sm'::split sep s
+    listm::init (am'::length_base xs) (\ i => am'::index_base i xs)
+
+:= text_lines (s : string) : list string = pieces "\n" (sm'::replace "\r" "" s)
+
+:= after (n : i32) (s : string) : string = sm'::slice_or_empty n (sm::length s) s
+
+:= joined_lines (xs : list string) : string = sm'::concat_list "\n" (listm::rev xs)
+
+:= flushed (st : md_state) : md_state =
+    ?= st::para ?|
+    | [] => st
+    | lines => { st with blocks = MdPara (sm'::concat_list " " (listm::rev lines)) :: st::blocks; para = [] }
+
+:= with_block (st : md_state) (b : md_block) : md_state =
+    := f = flushed st
+    { f with blocks = b :: f::blocks }
+
+:= is_item (t : string) : bool = sm'::starts_with "- " t || sm'::starts_with "* " t
+
+:= is_numbered (t : string) : bool =
+    := dot = sm'::index_of ". " t
+    dot > 0i32 && dot <= 3i32 && sm'::trim_start [ '0'; '1'; '2'; '3'; '4'; '5'; '6'; '7'; '8'; '9' ] t = after dot t
+
+:= heading_text (t : string) : string = sm'::trim (sm'::trim_start [ '#' ] t)
+
+:= is_heading (t : string) : bool = sm'::starts_with "#" t && sm'::starts_with " " (sm'::trim_start [ '#' ] t)
+
+:= ticks (s : string) : i32 = (listm::length (pieces "`" s) : i32) - 1i32
+
+:= cell_step ((done, cur) : list string * string) (p : string) : list string * string =
+    ? ticks cur % 2i32 = 1i32 ?> done, cur ++# "|" ++# p |: cur :: done, p
+
+:= row_cells (t : string) : list string =
+    := inner = sm'::trim (sm'::trim_end [ '|' ] (sm'::trim_start [ '|' ] t))
+    ?= pieces "|" inner ?|
+    | first :: rest =>
+        := done, last = listm::fold cell_step ([], first) rest
+        listm::rev (last :: done) |> listm::map sm'::trim
+    | [] => []
+
+:= is_rule_cell (c : string) : bool = c <> "" && sm'::trim_start [ '-'; ':' ] c = ""
+
+:= is_rule_row (cells : list string) : bool =
+    ?= cells ?|
+    | [] => false
+    | _ => (true, cells) ||> listm::fold \ ok (c : string) => ok && is_rule_cell c
+
+:= table_step (st : md_state) (t : string) : md_state =
+    := cells = row_cells t
+    := f = flushed st
+    ? is_rule_row cells ?>
+        ?= f::blocks ?|
+        | MdRow (_, head) :: rest => { f with blocks = MdRow (true, head) :: rest }
+        | _ => f
+    |: { f with blocks = MdRow (false, cells) :: f::blocks }
+
+:= fence (st : md_state) : md_state =
+    ? st::fenced
+    ?> { st with blocks = MdCode (joined_lines st::code) :: st::blocks; code = []; fenced = !- }
+    |:
+        := f = flushed st
+        { f with fenced = !+ }
+
+:= text_step (st : md_state) (t : string) : md_state =
+    ? t = ""
+    ?> flushed st
+    |? is_item t
+    ?> with_block st (MdItem (after 2i32 t))
+    |? is_numbered t
+    ?> with_block st (MdItem t)
+    |? sm'::starts_with "|" t
+    ?> table_step st t
+    |? is_heading t
+    ?> with_block st (MdHead (heading_text t))
+    |? sm'::starts_with "> " t
+    ?> with_block st (MdQuote (after 2i32 t))
+    |: { st with para = t :: st::para }
+
+:= md_step (st : md_state) (line : string) : md_state =
+    := t = sm'::trim line
+    ? sm'::starts_with "```" t
+    ?> fence st
+    |? st::fenced
+    ?> { st with code = line :: st::code }
+    |: text_step st t
+
+:= md_blocks (s : string) : list md_block =
+    := start = { blocks = []; para = []; code = []; fenced = !- }
+    := ended = listm::fold md_step start (text_lines s)
+    := closed = ? ended::fenced ?> fence ended |: flushed ended
+    listm::rev closed::blocks
+
+:== md_piece = { key : string; cls : string; text : string; href : string }
+
+:== md_cell = { key : string; cls : string; pieces : list md_piece }
+
+:== md_line = { key : string; cls : string; cells : list md_cell }
+
+:= alternate \* a. (odd : string -> a) (even : string -> a) (parts : list string) : list a =
+    := pick = \ ((i, acc) : i32 * list a) (p : string) => i + 1i32, (? i % 2i32 = 1i32 ?> odd p |: even p) :: acc
+    := _, out = listm::fold pick (0i32, []) parts
+    listm::rev out
+
+:= numbered \* a. (xs : list a) : list (i32 * a) =
+    := step = \ ((i, acc) : i32 * list (i32 * a)) (x : a) => i + 1i32, (i, x) :: acc
+    := _, out = listm::fold step (0i32, []) xs
+    listm::rev out
+
+:= paired (sep : string) (xs : list string) : list string =
+    ? (listm::length xs : i32) % 2i32 = 1i32
+    ?> xs
+    |:
+        ?= listm::rev xs ?|
+        | last :: before :: rest => listm::rev ((before ++# sep ++# last) :: rest)
+        | _ => xs
+
+:= marked (s : string) : list (string * string) =
+    := strong = \ (p : string) => alternate (\ q => "md-strong", q) (\ q => "md-t", q) (paired "**" (pieces "**" p))
+    := groups = alternate (\ (p : string) => [ "md-code", p ]) strong (paired "`" (pieces "`" s))
+    listm::fold (\ acc xs => listm::append acc xs) [] groups
+    |> listm'::filter \ ((_, t) : string * string) => (t = "") = false
+
+:= link_step ((out, carry) : list (string * string) * string) (q : string) : list (string * string) * string =
+    := opens = pieces "[" carry
+    := closes = pieces ")" q
+    := found = (listm::length opens : i32) > 1i32 && (listm::length closes : i32) > 1i32
+    := missed : list (string * string) * string = (out, carry ++# "](" ++# q)
+    ?= (listm::rev opens, closes) ?|
+    | ((label :: before_rev), (url :: after_parts)) ?& found && sm'::contains " " url = false =>
+        := before = sm'::concat_list "[" (listm::rev before_rev)
+        := kept : list (string * string) = (label, url) :: ((before, "") :: out)
+        (kept, sm'::concat_list ")" after_parts)
+    | _ => missed
+
+:= with_spaces (words : list string) : list string =
+    := last = (listm::length words : i32) - 1i32
+    numbered words |> listm::map \ ((i, w) : i32 * string) => ? i < last ?> w ++# " " |: w
+
+:= word_step ((out, plain) : list (string * string) * string) (w : string) : list (string * string) * string =
+    ? sm'::starts_with "http://" w || sm'::starts_with "https://" w
+    ?>
+        := url = sm'::trim_end [ ' '; '.'; ','; ')'; ';'; ':'; '!'; '?' ] w
+        := kept : list (string * string) = (url, url) :: ((plain, "") :: out)
+        (kept, after (sm::length url) w)
+    |: (out, plain ++# w)
+
+:= bare_urls (s : string) : list (string * string) =
+    := out, plain = listm::fold word_step ([], "") (with_spaces (pieces " " s))
+    listm::rev ((plain, "") :: out)
+
+:= linked (s : string) : list (string * string) =
+    ?= pieces "](" s ?|
+    | first :: rest =>
+        := out, carry = listm::fold link_step ([], first) rest
+        listm::rev ((carry, "") :: out)
+    | [] => []
+
+:= url_piece (cls : string) ((y, u) : string * string) : string * string * string =
+    (? u = "" ?> cls |: "md-link"), y, u
+
+:= link_pieces (cls : string) ((x, h) : string * string) : list (string * string * string) =
+    ? h = "" ?> listm::map (url_piece cls) (bare_urls x) |: [ "md-link", x, h ]
+
+:= with_links ((cls, t) : string * string) : list (string * string * string) =
+    ? cls = "md-code"
+    ?> [ cls, t, "" ]
+    |: linked t |> listm::map (link_pieces cls) |> listm::fold (\ acc xs => listm::append acc xs) []
+
+:= inline_pieces (s : string) : list md_piece =
+    marked s
+    |> listm::map with_links
+    |> listm::fold (\ acc xs => listm::append acc xs) []
+    |> listm'::filter (\ ((_, t, _) : string * string * string) => (t = "") = false)
+    |> numbered
+    |> listm::map \ ((i, (cls, t, h)) : i32 * (string * string * string)) =>
+        { key = "s" ++# sm'::obj_to_string i; cls = cls; text = t; href = h }
+
+:= one_cell (ps : list md_piece) : list md_cell = [ { key = "c0"; cls = "md-c"; pieces = ps } ]
+
+:= table_cell ((i, c) : i32 * string) : md_cell =
+    { key = "c" ++# sm'::obj_to_string i; cls = "md-td"; pieces = inline_pieces c }
+
+:= row_class (head : bool) : string = ? head ?> "md-tr md-th" |: "md-tr"
+
+:= block_line (b : md_block) : string * list md_cell =
+    ?= b ?|
+    | MdPara s => "md-p", one_cell (inline_pieces s)
+    | MdItem s => "md-li", one_cell (inline_pieces s)
+    | MdHead s => "md-h", one_cell (inline_pieces s)
+    | MdQuote s => "md-q", one_cell (inline_pieces s)
+    | MdCode s => "md-pre", one_cell [ { key = "s0"; cls = "md-t"; text = s; href = "" } ]
+    | MdRow (head, cells) => row_class head, listm::map table_cell (numbered cells)
+
+:= md_lines (s : string) : list md_line =
+    numbered (md_blocks s)
+    |> listm::map \ ((i, b) : i32 * md_block) =>
+        := cls, cs = block_line b
+        { key = "b" ++# sm'::obj_to_string i; cls = cls; cells = cs }
+
+:= piece_attrs (p : md_piece) : list (attr plain) =
+    ? p::href = "" ?> [ Class p::cls ] |: [ Class p::cls; Title p::href ]
+
+:= piece_view \* m. (p : md_piece) : view m phrasing = el (Basic SpanTag) (piece_attrs p) [ text p::text ]
+
+:= cell_view \* m. (c : md_cell) : view m phrasing =
+    el (Basic SpanTag) [ Class c::cls ] [ each_by (\ _ => c::pieces) (\ (p : md_piece) => p::key) piece_view ]
+
+:= line_view \* m. (l : md_line) : view m flow =
+    el (Basic ParaTag) [ Class l::cls ] [ each_by (\ _ => l::cells) (\ (c : md_cell) => c::key) cell_view ]
+
+:= markdown_view \* m. (s : string) : view m flow =
+    el (Basic DivTag) [ Class "md" ] [ each_by (\ _ => md_lines s) (\ (l : md_line) => l::key) line_view ]
+
+:= block_name (b : md_block) : string =
+    ?= b ?|
+    | MdPara s => "P:" ++# s
+    | MdItem s => "I:" ++# s
+    | MdHead s => "H:" ++# s
+    | MdQuote s => "Q:" ++# s
+    | MdCode s => "C:" ++# s
+    | MdRow (head, cells) => (? head ?> "TH:" |: "TR:") ++# sm'::concat_list "/" cells
+
+///> rust
+///> typescript
+:# markdown_splits_paragraphs_items_headings_quotes_and_fences =
+    := source = "# Done\nline one\nline two\n\n- a\n* b\n2. c\n> q\n```\nx  y\n```\ntail"
+    md_blocks source
+    |> listm::map block_name
+    |> _assert_eq [ "H:Done"; "P:line one line two"; "I:a"; "I:b"; "I:2. c"; "Q:q"; "C:x  y"; "P:tail" ]
+
+///> rust
+///> typescript
+:# markdown_inline_marks_bold_and_code_spans =
+    := marks = marked "a **b** `c` d" |> listm::map \ ((cls, t) : string * string) => cls ++# ":" ++# t
+    := html = rendered_text (empty 0i32) (markdown_view "a **b** `c` d")
+    (marks, sm'::contains "md-strong" html && sm'::contains ">b</span>" html, sm'::contains ">c</span>" html)
+    |> _assert_eq ([ "md-t:a "; "md-strong:b"; "md-t: "; "md-code:c"; "md-t: d" ], !+, !+)
+
+///> rust
+///> typescript
+:# markdown_tables_become_rows_with_a_header_and_keep_pipes_inside_code =
+    := source = "| Term | Score |\n|---|:-:|\n| **NHT** | 420 |\n| `a|b` | x |\nafter"
+    md_blocks source
+    |> listm::map block_name
+    |> _assert_eq [ "TH:Term/Score"; "TR:**NHT**/420"; "TR:`a|b`/x"; "P:after" ]
+
+///> rust
+///> typescript
+:# markdown_table_cells_render_as_table_cells_with_inline_marks =
+    := html = rendered_text (empty 0i32) (markdown_view "| a | **b** |\n|--|--|\n| c | d |")
+    (sm'::contains "md-tr md-th" html, sm'::contains "class=\"md-td\"" html, sm'::contains ">b</span>" html)
+    |> _assert_eq (!+, !+, !+)
+
+///> rust
+///> typescript
+:# markdown_leaves_unpaired_marks_and_hash_words_as_text =
+    := marks = marked "a `b **c" |> listm::map \ ((cls, t) : string * string) => cls ++# ":" ++# t
+    (marks, md_blocks "#123 is an issue" |> listm::map block_name)
+    |> _assert_eq ([ "md-t:a `b **c" ], [ "P:#123 is an issue" ])
+
+///> rust
+///> typescript
+:# markdown_links_and_bare_urls_become_link_pieces_with_their_target =
+    inline_pieces "see [docs](http://a.b/c) and https://x.y/z."
+    |> listm::map \ (p : md_piece) => p::cls ++# ":" ++# p::text ++# ":" ++# p::href
+    |> _assert_eq [
+        "md-t:see :"; "md-link:docs:http://a.b/c"; "md-t: and :"; "md-link:https://x.y/z:https://x.y/z"; "md-t:.:"
+    ]
+
+///> rust
+///> typescript
+:# a_link_renders_with_its_target_as_the_title =
+    rendered_text (empty 0i32) (markdown_view "[docs](http://a.b/c)")
+    |> sm'::contains "class=\"md-link\" title=\"http://a.b/c\""
+    |> _assert_eq !+

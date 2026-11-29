@@ -1,0 +1,72 @@
+///- --package .
+:# ui_head static =
+    :< testing
+
+:< sm'_operators
+
+:| head_entry =
+    | Title : string
+    | Meta : string * string
+    | Link : string * string
+
+:= head_key (e : head_entry) : string =
+    ?= e ?|
+    | Title _ => "title"
+    | Meta (name, _) => "meta " ++# name
+    | Link (rel, href) => "link " ++# rel ++# " " ++# href
+
+:~ keyed (key : string) (es : list head_entry) : option head_entry =
+    ?= es ?|
+    | e :: rest => ? head_key e = key ?> Some e |: keyed key rest
+    | [] => None
+
+:~ keys_in_order (es : list head_entry) (seen : list string) : list string =
+    ?= es ?|
+    | e :: rest =>
+        := k = head_key e
+        ? listm::fold (\ acc (s : string) => acc || (s = k)) !- seen ?> keys_in_order rest seen |: keys_in_order rest (listm::append seen [ k ])
+    | [] => seen
+
+:~ innermost (key : string) (layers : list (list head_entry)) (found : option head_entry) : option head_entry =
+    ?= layers ?|
+    | layer :: rest =>
+        ?= keyed key layer ?|
+        | Some e => innermost key rest (Some e)
+        | None => innermost key rest found
+    | [] => found
+
+:= merged (outer_to_inner : list (list head_entry)) : list head_entry =
+    := all = listm::fold (\ acc layer => listm::append acc layer) [] outer_to_inner
+    keys_in_order all []
+    |> listm::map (\ (k : string) => innermost k outer_to_inner None)
+    |> listm::fold (\ acc found => ?= found ?| Some e => listm::append acc [ e ] | None => acc) []
+
+:= escaped (s : string) : string = markup::markup_text (markup::escape s)
+
+:= entry_html (e : head_entry) : string =
+    ?= e ?|
+    | Title t => "<title>" ++# escaped t ++# "</title>"
+    | Meta (name, content) => "<meta name=\"" ++# escaped name ++# "\" content=\"" ++# escaped content ++# "\">"
+    | Link (rel, href) => "<link rel=\"" ++# escaped rel ++# "\" href=\"" ++# escaped href ++# "\">"
+
+:= head_html (es : list head_entry) : string = listm::fold (\ acc e => acc ++# entry_html e) "" es
+
+///> rust
+///> typescript
+:# the_innermost_view_wins_per_key_and_first_appearance_keeps_the_order =
+    := page = [ Title "Fleet"; Meta ("description", "all nodes"); Link ("icon", "/fav.svg") ]
+    := panel = [ Meta ("description", "one node"); Title "Fleet - moon" ]
+    merged [ page; panel ]
+    |> _assert_eq [ Title "Fleet - moon"; Meta ("description", "one node"); Link ("icon", "/fav.svg") ]
+
+///> rust
+///> typescript
+:# two_links_with_one_rel_but_different_targets_both_stay =
+    merged [ [ Link ("preload", "/a.wasm") ]; [ Link ("preload", "/b.wasm") ] ]
+    |> _assert_eq [ Link ("preload", "/a.wasm"); Link ("preload", "/b.wasm") ]
+
+///> rust
+///> typescript
+:# head_markup_escapes_every_text_and_attribute =
+    head_html [ Title "a < b & \"c\""; Meta ("og:title", "x\"y") ]
+    |> _assert_eq "<title>a &lt; b &amp; &quot;c&quot;</title><meta name=\"og:title\" content=\"x&quot;y\">"

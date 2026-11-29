@@ -1,0 +1,2240 @@
+///- --package .
+:# ui_dom_web static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+
+:== dom_node_switch =
+    {
+        TypeScript : $'any'
+        Rust : $'DomNode'
+    }
+:! dom_node = $'backend_switch `(dom_node_switch)'
+
+:== dom_table_switch =
+    {
+        TypeScript : $'Map<number, any>'
+        Rust : $'DomTable'
+    }
+:! dom_table = $'backend_switch `(dom_table_switch)'
+
+:== dom_event_switch =
+    {
+        TypeScript : $'any'
+        Rust : $'DomEvent'
+    }
+:! dom_event = $'backend_switch `(dom_event_switch)'
+
+:= host_struct_fake_node_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub struct FakeNode {
+            pub tag: String,
+            pub text: std::cell::RefCell<String>,
+            pub value: std::cell::RefCell<String>,
+            pub attrs: std::cell::RefCell<Vec<(String, String)>>,
+            pub kids: std::cell::RefCell<Vec<std::rc::Rc<FakeNode>>>,
+            pub parent: std::cell::RefCell<std::rc::Weak<FakeNode>>,
+            pub listeners: std::cell::RefCell<Vec<(String, std::rc::Rc<dyn Fn(DomEvent)>)>>,
+        }
+        """
+
+:= host_struct_dom_event_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        #[derive(Clone, Default)]
+        pub struct DomEvent {
+            pub value: String,
+            pub checked: bool,
+            pub key: String,
+            pub shift: bool,
+            pub ctrl: bool,
+            pub alt: bool,
+            pub delta_y: f64,
+            pub edge: i32,
+            pub target: DomNode,
+        }
+        """
+
+:= host_type_dom_node_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type DomNode = Option<std::rc::Rc<FakeNode>>;
+        """
+
+:= host_type_dom_node_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub type DomNode = Option<web_sys::Node>;
+        """
+
+:= host_type_dom_event_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub type DomEvent = web_sys::Event;
+        """
+
+:= host_type_dom_table () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type DomTable = std::rc::Rc<std::cell::RefCell<Vec<DomNode>>>;
+        #[cfg(target_arch = "wasm32")]
+        pub type DomTable = u32;
+        """
+
+:= host_dom_slot () : () =
+    global """
+        fn dom_slot(id: i32) -> usize { if id >= 0 { (id as usize) * 2 } else { ((-(id as i64)) as usize) * 2 - 1 } }
+        """
+
+:= host_dom_table_new () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_table_new(root: DomNode) -> DomTable { std::rc::Rc::new(std::cell::RefCell::new(vec![root])) }
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "const T = []; \
+            const at = id => id >= 0 ? id * 2 : -id * 2 - 1; \
+            const cross = () => { globalThis.htmlUiCrossings = (globalThis.htmlUiCrossings || 0) + 1 }; \
+            export function tbl_new(root) { cross(); T.push([root]); return T.length - 1 } \
+            export function tbl_get(h, id) { cross(); return T[h][at(id)] } \
+            export function tbl_put(h, id, n) { cross(); T[h][at(id)] = n } \
+            export function apply_encoded(h, s) { cross(); \
+                const tk = s.split(String.fromCharCode(1)); let k = 0; const st = [[T[h], 0]]; \
+                const n = () => Number(tk[k++]); const t = () => tk[k++]; \
+                while (k < tk.length) { const op = tk[k++]; const c = st[st.length - 1][0]; const g = id => c[at(id)]; \
+                    if (op === '1') { const i = n(); const tg = t(); c[at(i)] = ['svg','path','text'].includes(tg) \
+                        ? document.createElementNS('http://www.w3.org/2000/svg', tg) : document.createElement(tg) } \
+                    else if (op === '2') { const i = n(); c[at(i)] = document.createTextNode(t()) } \
+                    else if (op === '3') { const i = n(); const a = t(); g(i).setAttribute(a, t()) } \
+                    else if (op === '4') { const p = n(); g(p).appendChild(g(n())) } \
+                    else if (op === '5') { const i = n(); g(i).textContent = t() } \
+                    else if (op === '6') { const i = n(); g(i).value = t() } \
+                    else if (op === '7') { const i = n(); const hi = n(); g(i).remove(); for (let j = i; j < hi; j++) c[at(j)] = undefined } \
+                    else if (op === '8') { const p = n(); const x = n(); g(p).insertBefore(g(x), g(n()) || null) } \
+                    else if (op === '9') { const p = n(); const m = n(); c[at(n())] = g(p).childNodes[m] } \
+                    else if (op === '11') { const p = n(); const name = t(); const key = t(); \
+                        const hit = x => x.getAttribute && x.getAttribute(name) === key; \
+                        c[at(n())] = Array.from(g(p).childNodes).find(hit) } \
+                    else if (op === '12') { const tid = n(); st.push([[document.createElement('div')], tid]) } \
+                    else if (op === '13') { if (st.length > 1) { const [sc, tid] = st.pop(); \
+                        st[st.length - 1][0][at(-tid - 1)] = sc[at(1)] } } \
+                    else if (op === '14') { const p = n(); const tid = n(); const i = n(); \
+                        c[at(i)] = g(-tid - 1).cloneNode(true); g(p).appendChild(c[at(i)]) } \
+                    else if (op === '15') { const i = n(); g(i).removeAttribute(t()) } } }")]
+        extern "C" {
+            fn tbl_new(root: Option<web_sys::Node>) -> u32;
+            fn tbl_get(h: u32, id: i32) -> Option<web_sys::Node>;
+            fn tbl_put(h: u32, id: i32, n: Option<web_sys::Node>);
+            fn apply_encoded(h: u32, s: &str);
+        }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_table_new(root: DomNode) -> DomTable { tbl_new(root) }
+        """
+
+:= host_dom_table_get () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_table_get(t: &DomTable, id: i32) -> DomNode { t.borrow().get(dom_slot(id)).cloned().flatten() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_table_get(t: &DomTable, id: i32) -> DomNode { tbl_get(*t, id) }
+        """
+
+:= host_dom_table_put () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_table_put(t: &DomTable, id: i32, node: DomNode) { let i = dom_slot(id); let mut v = t.borrow_mut(); if v.len() <= i { v.resize(i + 1, None) } v[i] = node }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_table_put(t: &DomTable, id: i32, node: DomNode) { tbl_put(*t, id, node) }
+        """
+
+:= host_creates_counter_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! { static DOM_CREATES: std::cell::Cell<i32> = std::cell::Cell::new(0) }
+        """
+
+:= host_dom_creates_reset_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_creates_reset() { DOM_CREATES.with(|c| c.set(0)) }
+        """
+
+:= host_dom_creates_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_creates() -> i32 { DOM_CREATES.with(|c| c.get()) }
+        """
+
+:= host_fake_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        fn fake(tag: &str, text: &str) -> DomNode { DOM_CREATES.with(|c| c.set(c.get() + 1)); Some(std::rc::Rc::new(FakeNode { tag: tag.to_string(), text: std::cell::RefCell::new(text.to_string()), value: Default::default(), attrs: Default::default(), kids: Default::default(), parent: Default::default(), listeners: Default::default() })) }
+        """
+
+:= host_detach_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        fn detach(c: &std::rc::Rc<FakeNode>) { let p = c.parent.borrow().upgrade(); if let Some(p) = p { p.kids.borrow_mut().retain(|k| !std::rc::Rc::ptr_eq(k, c)) } }
+        """
+
+:= host_dom_element_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_element(tag: &str) -> DomNode { fake(tag, "") }
+        """
+
+:= host_dom_text_node_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_text_node(text: &str) -> DomNode { fake("", text) }
+        """
+
+:= host_dom_body_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_body() -> DomNode { fake("body", "") }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_by_id(_id: &str) -> DomNode { fake("div", "") }
+        """
+
+:= host_dom_append_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_append(p: &DomNode, c: &DomNode) { if let (Some(p), Some(c)) = (p, c) { detach(c); p.kids.borrow_mut().push(c.clone()); *c.parent.borrow_mut() = std::rc::Rc::downgrade(p) } }
+        """
+
+:= host_dom_insert_before_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_insert_before(p: &DomNode, c: &DomNode, b: &DomNode) { if let (Some(p), Some(c)) = (p, c) { detach(c); let at = b.as_ref().and_then(|b| p.kids.borrow().iter().position(|k| std::rc::Rc::ptr_eq(k, b))); let mut kids = p.kids.borrow_mut(); match at { Some(i) => kids.insert(i, c.clone()), None => kids.push(c.clone()) } drop(kids); *c.parent.borrow_mut() = std::rc::Rc::downgrade(p) } }
+        """
+
+:= host_dom_remove_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_remove(n: &DomNode) { if let Some(n) = n { detach(n); *n.parent.borrow_mut() = std::rc::Weak::new() } }
+        """
+
+:= host_dom_set_text_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_set_text(n: &DomNode, s: &str) { if let Some(n) = n { *n.text.borrow_mut() = s.to_string() } }
+        """
+
+:= host_dom_set_attr_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_set_attr(n: &DomNode, k: &str, v: &str) { if let Some(n) = n { let mut a = n.attrs.borrow_mut(); match a.iter_mut().find(|(x, _)| x == k) { Some(e) => e.1 = v.to_string(), None => a.push((k.to_string(), v.to_string())) } } }
+        """
+
+:= host_dom_remove_attr_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_remove_attr(n: &DomNode, k: &str) { if let Some(n) = n { n.attrs.borrow_mut().retain(|(x, _)| x != k) } }
+        """
+
+:= host_dom_attr_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_attr(n: &DomNode, k: &str) -> std::rc::Rc<str> { n.as_ref().and_then(|n| n.attrs.borrow().iter().find(|(x, _)| x == k).map(|(_, v)| v.clone())).unwrap_or_default().into() }
+        """
+
+:= host_dom_set_value_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_set_value(n: &DomNode, v: &str) { if let Some(n) = n { *n.value.borrow_mut() = v.to_string() } }
+        """
+
+:= host_dom_value_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_value(n: &DomNode) -> std::rc::Rc<str> { n.as_ref().map(|n| n.value.borrow().clone()).unwrap_or_default().into() }
+        """
+
+:= host_dom_child_at_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_child_at(p: &DomNode, i: i32) -> DomNode { p.as_ref().and_then(|p| p.kids.borrow().get(i as usize).cloned()) }
+        """
+
+:= host_dom_child_keyed_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_child_keyed(p: &DomNode, name: &str, key: &str) -> DomNode { p.as_ref().and_then(|p| p.kids.borrow().iter().find(|k| k.attrs.borrow().iter().any(|(x, v)| x == name && v == key)).cloned()) }
+        """
+
+:= host_deep_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        fn deep(n: &std::rc::Rc<FakeNode>) -> std::rc::Rc<FakeNode> { let c = std::rc::Rc::new(FakeNode { tag: n.tag.clone(), text: std::cell::RefCell::new(n.text.borrow().clone()), value: std::cell::RefCell::new(n.value.borrow().clone()), attrs: std::cell::RefCell::new(n.attrs.borrow().clone()), kids: Default::default(), parent: Default::default(), listeners: Default::default() }); let kids: Vec<std::rc::Rc<FakeNode>> = n.kids.borrow().iter().map(deep).collect(); for k in kids { *k.parent.borrow_mut() = std::rc::Rc::downgrade(&c); c.kids.borrow_mut().push(k) } c }
+        """
+
+:= host_dom_clone_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_clone(n: &DomNode) -> DomNode { n.as_ref().map(deep) }
+        """
+
+:= host_dom_tag_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_tag(n: &DomNode) -> std::rc::Rc<str> { n.as_ref().map(|n| n.tag.clone()).unwrap_or_default().into() }
+        """
+
+:= host_dom_text_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_text(n: &DomNode) -> std::rc::Rc<str> { n.as_ref().map(|n| n.text.borrow().clone()).unwrap_or_default().into() }
+        """
+
+:= host_dom_same_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_same(a: &DomNode, b: &DomNode) -> bool { match (a, b) { (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b), (None, None) => true, _ => false } }
+        """
+
+:= host_dom_listen_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_listen(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { if let Some(n) = n { n.listeners.borrow_mut().push((name.to_string(), h)) } }
+        """
+
+:= host_dom_dispatch_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_dispatch(n: &DomNode, name: &str, e: DomEvent) {
+            let mut e = e;
+            if e.target.is_none() { e.target = n.clone() }
+            let mut cur = n.clone();
+            while let Some(c) = cur {
+                let hs: Vec<std::rc::Rc<dyn Fn(DomEvent)>> =
+                    c.listeners.borrow().iter().filter(|(x, _)| x == name).map(|(_, h)| h.clone()).collect();
+                for h in hs { h(e.clone()) }
+                cur = c.parent.borrow().upgrade()
+            }
+        }
+        """
+
+:= host_dom_handler_of_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_handler_of(e: &DomEvent, name: &str) -> i32 {
+            let mut cur = e.target.clone();
+            while let Some(c) = cur {
+                let found = c.attrs.borrow().iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+                if let Some(v) = found { return v.parse().unwrap_or(-1) }
+                cur = c.parent.borrow().upgrade()
+            }
+            -1
+        }
+        """
+
+:= host_dom_handler_of_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_handler_of(e: &DomEvent, name: &str) -> i32 {
+            let mut cur = e.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+            while let Some(n) = cur {
+                if let Some(el) = n.dyn_ref::<web_sys::Element>() {
+                    if let Some(v) = el.get_attribute(name) { return v.parse().unwrap_or(-1) }
+                }
+                cur = n.parent_node()
+            }
+            -1
+        }
+        """
+
+:= host_dom_kid_count_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_kid_count(n: &DomNode) -> i32 { n.as_ref().map(|n| n.kids.borrow().len() as i32).unwrap_or(0) }
+        """
+
+:= host_event_value_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_value(e: &DomEvent) -> std::rc::Rc<str> { e.value.clone().into() }
+        """
+
+:= host_event_change_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_change(e: &DomEvent) -> std::rc::Rc<str> { format!("{}:{}", if e.checked { "1" } else { "0" }, e.value).into() }
+        """
+
+:= host_event_key_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_key(e: &DomEvent) -> std::rc::Rc<str> { format!("{}{}{}:{}", if e.shift { "1" } else { "0" }, if e.ctrl { "1" } else { "0" }, if e.alt { "1" } else { "0" }, e.key).into() }
+        """
+
+:= host_event_wheel_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_wheel(e: &DomEvent) -> std::rc::Rc<str> { std::rc::Rc::from(if e.delta_y < 0.0 { "-1" } else if e.delta_y > 0.0 { "1" } else { "0" }) }
+        """
+
+:= host_dom_wheeled_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_wheeled(dy: f64) -> DomEvent { DomEvent { delta_y: dy, ..Default::default() } }
+        """
+
+:= host_dom_listen_passive_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_listen_passive(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { dom_listen(n, name, h) }
+        """
+
+:= host_dom_scroll_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_scroll(n: &DomNode, dy: f64) { dom_dispatch(n, "wheel", dom_wheeled(dy)) }
+        """
+
+:= host_event_edge_wheel_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_edge_wheel(_e: &DomEvent) -> std::rc::Rc<str> { std::rc::Rc::from("0") }
+        """
+
+:= host_event_edge_wheel_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_edge_wheel(e: &DomEvent) -> std::rc::Rc<str> { let dy = match e.dyn_ref::<web_sys::WheelEvent>() { Some(w) => w.delta_y(), None => 0.0 }; let n = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).and_then(|t| t.closest("[data-on-edge]").ok().flatten()); std::rc::Rc::from(match n { Some(n) => { let top = n.scroll_top() as f64; let h = n.client_height() as f64; let full = n.scroll_height() as f64; if dy < 0.0 && top <= 0.0 { "-1" } else if dy > 0.0 && full - top - h <= 1.0 { "1" } else { "0" } } None => "0" }) }
+        """
+
+:= host_event_edge_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_edge(e: &DomEvent) -> std::rc::Rc<str> { std::rc::Rc::from(if e.edge < 0 { "-1" } else if e.edge > 0 { "1" } else { "0" }) }
+        """
+
+:= host_dom_edged_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_edged(side: i32) -> DomEvent { DomEvent { edge: side, ..Default::default() } }
+        """
+
+:= host_dom_listen_capture_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_listen_capture(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { dom_listen(n, name, h) }
+        """
+
+:= host_dom_edge_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_edge(n: &DomNode, side: i32) { dom_dispatch(n, "scroll", dom_edged(side)) }
+        """
+
+:= host_dom_typed_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_typed(value: &str) -> DomEvent { DomEvent { value: value.to_string(), ..Default::default() } }
+        """
+
+:= host_dom_keyed_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_keyed(key: &str) -> DomEvent { DomEvent { key: key.to_string(), ..Default::default() } }
+        """
+
+:= host_dom_click_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_click(n: &DomNode) { dom_dispatch(n, "click", DomEvent::default()) }
+        """
+
+:= host_dom_type_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_type(n: &DomNode, v: &str) { dom_set_value(n, v); dom_dispatch(n, "input", dom_typed(v)) }
+        """
+
+:= host_dom_choose_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_choose(n: &DomNode, v: &str) { dom_set_value(n, v); dom_dispatch(n, "change", dom_typed(v)) }
+        """
+
+:= host_dom_press_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_press(n: &DomNode, k: &str) { dom_dispatch(n, "keyup", dom_keyed(k)) }
+        """
+
+:= host_dom_row_text_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_row_text(n: &DomNode, i: i32) -> std::rc::Rc<str> { dom_text(&dom_child_at(&dom_child_at(&dom_child_at(n, i), 0), 0)) }
+        """
+
+:= host_use_js_cast_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        use wasm_bindgen::JsCast;
+        """
+
+:= host_document_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        fn document() -> web_sys::Document { web_sys::window().expect("window").document().expect("document") }
+        """
+
+:= host_dom_element_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_element(tag: &str) -> DomNode {
+            let svg = tag == "svg" || tag == "path" || tag == "text";
+            let made = if svg { document().create_element_ns(Some("http://www.w3.org/2000/svg"), tag) }
+                else { document().create_element(tag) };
+            made.ok().map(Into::into)
+        }
+        """
+
+:= host_dom_text_node_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_text_node(text: &str) -> DomNode { Some(document().create_text_node(text).into()) }
+        """
+
+:= host_dom_body_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_body() -> DomNode { document().body().map(Into::into) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_by_id(id: &str) -> DomNode { document().get_element_by_id(id).map(Into::into) }
+        """
+
+:= host_dom_append_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_append(p: &DomNode, c: &DomNode) { if let (Some(p), Some(c)) = (p, c) { let _ = p.append_child(c); } }
+        """
+
+:= host_dom_insert_before_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_insert_before(p: &DomNode, c: &DomNode, b: &DomNode) { if let (Some(p), Some(c)) = (p, c) { let _ = p.insert_before(c, b.as_ref()); } }
+        """
+
+:= host_dom_remove_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_remove(n: &DomNode) { if let Some(e) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()) { e.remove() } else if let Some(n) = n { if let Some(p) = n.parent_node() { let _ = p.remove_child(n); } } }
+        """
+
+:= host_dom_set_text_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_set_text(n: &DomNode, s: &str) { if let Some(n) = n { n.set_text_content(Some(s)) } }
+        """
+
+:= host_dom_set_attr_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_set_attr(n: &DomNode, k: &str, v: &str) { if let Some(e) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()) { let _ = e.set_attribute(k, v); } }
+        """
+
+:= host_dom_remove_attr_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_remove_attr(n: &DomNode, k: &str) { if let Some(e) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()) { let _ = e.remove_attribute(k); } }
+        """
+
+:= host_dom_attr_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_attr(n: &DomNode, k: &str) -> std::rc::Rc<str> { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).and_then(|e| e.get_attribute(k)).unwrap_or_default().into() }
+        """
+
+:= host_dom_set_value_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_set_value(n: &DomNode, v: &str) { if let Some(i) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::HtmlInputElement>()) { i.set_value(v) } else if let Some(s) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::HtmlSelectElement>()) { s.set_value(v) } else if let Some(t) = n.as_ref().and_then(|n| n.dyn_ref::<web_sys::HtmlTextAreaElement>()) { t.set_value(v) } }
+        """
+
+:= host_dom_child_at_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_child_at(p: &DomNode, i: i32) -> DomNode { p.as_ref().and_then(|p| p.child_nodes().item(i as u32)) }
+        """
+
+:= host_dom_child_keyed_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_child_keyed(p: &DomNode, name: &str, key: &str) -> DomNode { let kids = p.as_ref()?.child_nodes(); (0..kids.length()).filter_map(|i| kids.item(i)).find(|k| k.dyn_ref::<web_sys::Element>().and_then(|e| e.get_attribute(name)).as_deref() == Some(key)) }
+        """
+
+:= host_dom_clone_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_clone(n: &DomNode) -> DomNode { n.as_ref().and_then(|n| n.clone_node_with_deep(true).ok()) }
+        """
+
+:= host_dom_tag_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_tag(n: &DomNode) -> std::rc::Rc<str> { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).map(|e| e.tag_name().to_lowercase()).unwrap_or_default().into() }
+        """
+
+:= host_dom_text_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_text(n: &DomNode) -> std::rc::Rc<str> { n.as_ref().and_then(|n| n.text_content()).unwrap_or_default().into() }
+        """
+
+:= host_dom_same_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_same(a: &DomNode, b: &DomNode) -> bool { match (a, b) { (Some(a), Some(b)) => a.is_same_node(Some(b)), (None, None) => true, _ => false } }
+        """
+
+:= host_event_wheel_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_wheel(e: &DomEvent) -> std::rc::Rc<str> { match e.dyn_ref::<web_sys::WheelEvent>() { Some(w) => std::rc::Rc::from(if w.delta_y() < 0.0 { "-1" } else if w.delta_y() > 0.0 { "1" } else { "0" }), None => std::rc::Rc::from("0") } }
+        """
+
+:= host_dom_listen_passive_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[allow(deprecated)]
+        pub fn dom_listen_passive(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { if let Some(n) = n { let cb = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| h(e)); let mut o = web_sys::AddEventListenerOptions::new(); o.passive(true); let _ = n.add_event_listener_with_callback_and_add_event_listener_options(name, cb.as_ref().unchecked_ref(), &o); cb.forget() } }
+        """
+
+:= host_event_edge_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_edge(e: &DomEvent) -> std::rc::Rc<str> { match e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) { Some(el) if el.has_attribute("data-on-edge") => { let top = el.scroll_top() as f64; let h = el.client_height() as f64; let full = el.scroll_height() as f64; let prev = el.get_attribute("data-edge-top").and_then(|v| v.parse::<f64>().ok()); let _ = el.set_attribute("data-edge-top", &top.to_string()); let up = prev.map_or(true, |p| top < p); let down = prev.map_or(true, |p| top > p); std::rc::Rc::from(if top < 2.0 * h && up { "-1" } else if full - top - h < 2.0 * h && down { "1" } else { "0" }) } _ => std::rc::Rc::from("0") } }
+        """
+
+:= host_dom_listen_capture_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[allow(deprecated)]
+        pub fn dom_listen_capture(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { if let Some(n) = n { let cb = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| h(e)); let mut o = web_sys::AddEventListenerOptions::new(); o.capture(true); o.passive(true); let _ = n.add_event_listener_with_callback_and_add_event_listener_options(name, cb.as_ref().unchecked_ref(), &o); cb.forget() } }
+        """
+
+:= host_dom_listen_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_listen(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { if let Some(n) = n { let cb = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| h(e)); let _ = n.add_event_listener_with_callback(name, cb.as_ref().unchecked_ref()); cb.forget() } }
+        """
+
+:= host_event_input_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        fn event_input(e: &DomEvent) -> Option<web_sys::HtmlInputElement> { e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) }
+        #[cfg(target_arch = "wasm32")]
+        fn event_target_value(e: &DomEvent) -> String {
+            let t = e.target();
+            if let Some(i) = t.clone().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { return i.value() }
+            if let Some(s) = t.clone().and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok()) { return s.value() }
+            t.and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()).map(|a| a.value()).unwrap_or_default()
+        }
+        """
+
+:= host_event_value_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_value(e: &DomEvent) -> std::rc::Rc<str> { event_target_value(e).into() }
+        """
+
+:= host_event_change_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_change(e: &DomEvent) -> std::rc::Rc<str> {
+            let on = event_input(e).map(|i| i.checked()).unwrap_or(false);
+            format!("{}:{}", if on { "1" } else { "0" }, event_target_value(e)).into()
+        }
+        """
+
+:= host_event_key_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_key(e: &DomEvent) -> std::rc::Rc<str> { match e.dyn_ref::<web_sys::KeyboardEvent>() { Some(k) => format!("{}{}{}:{}", if k.shift_key() { "1" } else { "0" }, if k.ctrl_key() { "1" } else { "0" }, if k.alt_key() { "1" } else { "0" }, k.key()).into(), None => std::rc::Rc::from("000:") } }
+        """
+
+:= host_dom_part_1_1 () : () =
+    host_struct_fake_node_native ()
+    host_struct_dom_event_native ()
+    host_type_dom_node_native ()
+    host_type_dom_node_web ()
+    host_type_dom_event_web ()
+    host_type_dom_table ()
+    host_dom_slot ()
+
+:= host_dom_part_1_2 () : () =
+    host_dom_table_new ()
+    host_dom_table_get ()
+    host_dom_table_put ()
+    host_creates_counter_native ()
+    host_dom_creates_reset_native ()
+    host_dom_creates_native ()
+    host_fake_native ()
+
+:= host_dom_part_1_3 () : () =
+    host_detach_native ()
+    host_dom_element_native ()
+    host_dom_text_node_native ()
+    host_dom_append_native ()
+    host_dom_insert_before_native ()
+    host_dom_remove_native ()
+    host_dom_set_text_native ()
+
+:= host_dom_part_1_4 () : () =
+    host_dom_set_attr_native ()
+    host_dom_remove_attr_native ()
+    host_dom_attr_native ()
+    host_dom_set_value_native ()
+    host_dom_value_native ()
+    host_dom_child_at_native ()
+
+:= host_dom_part_1_5 () : () =
+    host_dom_child_keyed_native ()
+    host_deep_native ()
+    host_dom_clone_native ()
+    host_dom_tag_native ()
+    host_dom_text_native ()
+    host_dom_same_native ()
+    host_dom_listen_native ()
+
+:= host_event_detail_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_detail(e: &DomEvent) -> std::rc::Rc<str> { e.value.clone().into() }
+        """
+
+:= host_event_detail_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function event_detail_js(e) { \
+            return String(e.detail) }")]
+        extern "C" { fn event_detail_js(e: &web_sys::Event) -> String; }
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_detail(e: &DomEvent) -> std::rc::Rc<str> { event_detail_js(e).into() }
+        """
+
+:= host_dom_part_1_6 () : () =
+    host_event_detail_native ()
+    host_event_detail_web ()
+    host_dom_dispatch_native ()
+    host_dom_handler_of_native ()
+    host_dom_handler_of_web ()
+    host_dom_kid_count_native ()
+    host_event_value_native ()
+    host_event_change_native ()
+    host_event_key_native ()
+    host_event_wheel_native ()
+    host_dom_wheeled_native ()
+    host_event_edge_native ()
+    host_event_edge_wheel_native ()
+    host_dom_edged_native ()
+    host_dom_listen_capture_native ()
+    host_dom_listen_passive_native ()
+    host_dom_typed_native ()
+    host_dom_keyed_native ()
+
+:= host_dom_part_1_7 () : () =
+    host_dom_click_native ()
+    host_dom_type_native ()
+    host_dom_choose_native ()
+    host_dom_press_native ()
+    host_dom_scroll_native ()
+    host_dom_edge_native ()
+    host_dom_row_text_native ()
+    host_use_js_cast_web ()
+    host_document_web ()
+
+:= host_dom_part_1_8 () : () =
+    host_dom_element_web ()
+    host_dom_text_node_web ()
+    host_dom_append_web ()
+    host_dom_insert_before_web ()
+    host_dom_remove_web ()
+    host_dom_set_text_web ()
+    host_dom_set_attr_web ()
+
+:= host_dom_part_1_9 () : () =
+    host_dom_remove_attr_web ()
+    host_dom_attr_web ()
+    host_dom_set_value_web ()
+    host_dom_child_at_web ()
+    host_dom_child_keyed_web ()
+    host_dom_clone_web ()
+    host_dom_tag_web ()
+
+:= host_dom_part_1_10 () : () =
+    host_dom_text_web ()
+    host_dom_same_web ()
+    host_dom_listen_web ()
+    host_event_input_web ()
+    host_event_value_web ()
+    host_event_change_web ()
+    host_event_key_web ()
+    host_event_wheel_web ()
+    host_event_edge_web ()
+    host_event_edge_wheel_web ()
+    host_dom_listen_capture_web ()
+    host_dom_listen_passive_web ()
+
+:= host_dom_part_2_1 () : () =
+    host_dom_part_1_1 ()
+    host_dom_part_1_2 ()
+    host_dom_part_1_3 ()
+    host_dom_part_1_4 ()
+    host_dom_part_1_5 ()
+    host_dom_part_1_6 ()
+    host_dom_part_1_7 ()
+    host_dom_part_1_8 ()
+
+:= host_console_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! { static CONSOLE_LAST: std::cell::RefCell<String> = std::cell::RefCell::new(String::new()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn console_log(s: &str) { CONSOLE_LAST.with(|c| *c.borrow_mut() = s.to_string()); eprintln!("{}", s) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn console_last() -> std::rc::Rc<str> { CONSOLE_LAST.with(|c| std::rc::Rc::from(c.borrow().as_str())) }
+        """
+
+:= host_console_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function console_log_js(s) { globalThis.__spiralLastLog = s; console.log(s) } \
+            export function console_last_js() { return globalThis.__spiralLastLog ?? '' }")]
+        extern "C" { fn console_log_js(s: &str); fn console_last_js() -> String; }
+        #[cfg(target_arch = "wasm32")]
+        pub fn console_log(s: &str) { console_log_js(s) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn console_last() -> std::rc::Rc<str> { std::rc::Rc::from(console_last_js().as_str()) }
+        """
+
+:= host_location_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! { static FAKE_LOCATION: std::cell::RefCell<(String, String, Vec<std::rc::Rc<dyn Fn()>>)> = std::cell::RefCell::new((String::from("/"), String::new(), Vec::new())); }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn location_path() -> std::rc::Rc<str> { FAKE_LOCATION.with(|l| l.borrow().0.as_str().into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn location_hash() -> std::rc::Rc<str> { FAKE_LOCATION.with(|l| l.borrow().1.as_str().into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn location_on_hash_change(h: std::rc::Rc<dyn Fn()>) { FAKE_LOCATION.with(|l| l.borrow_mut().2.push(h)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn location_set_hash(s: &str) { let hs = FAKE_LOCATION.with(|l| { let mut l = l.borrow_mut(); l.1 = s.to_string(); l.2.clone() }); for h in hs { h() } }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn location_navigate(p: &str) { FAKE_LOCATION.with(|l| l.borrow_mut().0 = p.to_string()) }
+        """
+
+:= host_location_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function loc_path() { return window.location.pathname } \
+            export function loc_hash() { return window.location.hash } \
+            export function loc_set_hash(s) { window.location.hash = s } \
+            export function loc_push(p) { window.history.pushState(null, '', p) } \
+            export function loc_on_hash(cb) { window.addEventListener('hashchange', () => cb()) }")]
+        extern "C" { fn loc_path() -> String; fn loc_hash() -> String; fn loc_set_hash(s: &str); fn loc_push(p: &str); fn loc_on_hash(cb: &wasm_bindgen::JsValue); }
+        #[cfg(target_arch = "wasm32")]
+        pub fn location_path() -> std::rc::Rc<str> { loc_path().as_str().into() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn location_hash() -> std::rc::Rc<str> { loc_hash().as_str().into() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn location_set_hash(s: &str) { loc_set_hash(s) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn location_navigate(p: &str) { loc_push(p) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn location_on_hash_change(h: std::rc::Rc<dyn Fn()>) {
+            let cb = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || h());
+            loc_on_hash(cb.as_ref());
+            cb.forget()
+        }
+        """
+
+:= host_dom_part_1_11 () : () =
+    host_dom_body_native ()
+    host_dom_body_web ()
+    host_console_native ()
+    host_console_web ()
+    host_location_native ()
+    host_location_web ()
+
+:= host_dom_part_2_2 () : () =
+    host_dom_part_1_9 ()
+    host_dom_part_1_10 ()
+    host_dom_part_1_11 ()
+
+:= rust_dom () : () =
+    backend_switch {
+        TypeScript = \ () => ()
+        Rust = \ () =>
+            host_dom_part_2_1 ()
+            host_dom_part_2_2 ()
+    }
+
+:= location_path () : string =
+    backend_switch {
+        TypeScript = \ () => $'window.location.pathname' : string
+        Rust = \ () =>
+            rust_dom ()
+            $'location_path()' : string
+    }
+
+:= location_hash () : string =
+    backend_switch {
+        TypeScript = \ () => $'window.location.hash' : string
+        Rust = \ () =>
+            rust_dom ()
+            $'location_hash()' : string
+    }
+
+:= on_hash_change (h : () -> ()) : () =
+    backend_switch {
+        TypeScript = \ () => $'window.addEventListener("hashchange", () => !h())' : ()
+        Rust = \ () =>
+            rust_dom ()
+            $'location_on_hash_change(!h)' : ()
+    }
+
+:= set_hash (hash : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'window.location.hash = !hash' : ()
+        Rust = \ () =>
+            rust_dom ()
+            $'location_set_hash(&*!hash)' : ()
+    }
+
+:= navigate (path : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'window.history.pushState(null, "", !path)' : ()
+        Rust = \ () =>
+            rust_dom ()
+            $'location_navigate(&*!path)' : ()
+    }
+
+:= log_line (text : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'(globalThis.__spiralLastLog = !text, console.log(!text))' : ()
+        Rust = \ () =>
+            rust_dom ()
+            $'console_log(&*!text)' : ()
+    }
+
+:= last_logged () : string =
+    backend_switch {
+        TypeScript = \ () => $'String(globalThis.__spiralLastLog ?? "")' : string
+        Rust = \ () =>
+            rust_dom ()
+            $'console_last()' : string
+    }
+
+:= body_node () : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'document.body' : dom_node
+        Rust = \ () =>
+            rust_dom ()
+            $'dom_body()' : dom_node
+    }
+
+:= node_by_id (id : string) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'document.getElementById(!id)' : dom_node
+        Rust = \ () =>
+            rust_dom ()
+            $'dom_by_id(&!id)' : dom_node
+    }
+
+:= new_table (root : dom_node) : dom_table =
+    backend_switch {
+        TypeScript = \ () => $'new Map<number, any>([[0, !root]])' : dom_table
+        Rust = \ () =>
+            rust_dom ()
+            $'dom_table_new(!root)' : dom_table
+    }
+
+:= node_at (table : dom_table) (id : i32) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'!table.get(!id)' : dom_node
+        Rust = \ () => $'dom_table_get(&!table, !id)' : dom_node
+    }
+
+:= put (table : dom_table) (id : i32) (node : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!table.set(!id, !node)' : ()
+        Rust = \ () => $'dom_table_put(&!table, !id, !node)' : ()
+    }
+
+:= element_node (tag : string) : dom_node =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(!tag === "svg" || !tag === "path" || !tag === "text" \
+                ? document.createElementNS("http://www.w3.org/2000/svg", !tag) : document.createElement(!tag))'
+            : dom_node
+        Rust = \ () =>
+            rust_dom ()
+            $'dom_element(&*!tag)' : dom_node
+    }
+
+:= text_node_of (text : string) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'document.createTextNode(!text)' : dom_node
+        Rust = \ () =>
+            rust_dom ()
+            $'dom_text_node(&*!text)' : dom_node
+    }
+
+:= append_to (parent : dom_node) (child : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!parent.appendChild(!child)' : ()
+        Rust = \ () => $'dom_append(&!parent, &!child)' : ()
+    }
+
+:= set_text (node : dom_node) (text : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.textContent = !text' : ()
+        Rust = \ () => $'dom_set_text(&!node, &*!text)' : ()
+    }
+
+:= set_attr (node : dom_node) (name : string) (value : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.setAttribute(!name, !value)' : ()
+        Rust = \ () => $'dom_set_attr(&!node, &*!name, &*!value)' : ()
+    }
+
+:= remove_attr (node : dom_node) (name : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.removeAttribute(!name)' : ()
+        Rust = \ () => $'dom_remove_attr(&!node, &*!name)' : ()
+    }
+
+:= remove_node (node : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.remove()' : ()
+        Rust = \ () => $'dom_remove(&!node)' : ()
+    }
+
+:= attr_of (node : dom_node) (name : string) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!node.getAttribute(!name))' : string
+        Rust = \ () => $'dom_attr(&!node, &*!name)' : string
+    }
+
+:= link (t : dom_table) (p : i32) (c : i32) : () = append_to (node_at t p) (node_at t c)
+
+:= insert_before (parent : dom_node) (child : dom_node) (before : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!parent.insertBefore(!child, !before)' : ()
+        Rust = \ () => $'dom_insert_before(&!parent, &!child, &!before)' : ()
+    }
+
+:= place (t : dom_table) (p : i32) (c : i32) (b : i32) : () = insert_before (node_at t p) (node_at t c) (node_at t b)
+
+:= set_value (node : dom_node) (v : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.value = !v' : ()
+        Rust = \ () => $'dom_set_value(&!node, &*!v)' : ()
+    }
+
+:= child_at (parent : dom_node) (n : i32) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'!parent.childNodes[!n]' : dom_node
+        Rust = \ () => $'dom_child_at(&!parent, !n)' : dom_node
+    }
+
+:= claim (t : dom_table) (p : i32) (n : i32) (i : i32) : () = put t i (child_at (node_at t p) n)
+
+:= ts_child_keyed (parent : dom_node) (name : string) (key : string) : dom_node =
+    $'Array.from(!parent.childNodes).find((c: any) => typeof c.getAttribute === "function" && \
+        c.getAttribute(!name) === !key)' : dom_node
+
+:= child_keyed (parent : dom_node) (key : string) : dom_node =
+    := name = key_attr ()
+    backend_switch {
+        TypeScript = \ () => ts_child_keyed parent name key
+        Rust = \ () => $'dom_child_keyed(&!parent, &*!name, &*!key)' : dom_node
+    }
+
+:= claim_keyed (t : dom_table) (p : i32) (key : string) (i : i32) : () = put t i (child_keyed (node_at t p) key)
+
+:= template_slot (tid : i32) : i32 = 0i32 - tid - 1i32
+
+:= cloned (node : dom_node) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'!node.cloneNode(true)' : dom_node
+        Rust = \ () => $'dom_clone(&!node)' : dom_node
+    }
+
+:= node_present (node : dom_node) : bool =
+    backend_switch {
+        TypeScript = \ () => $'Boolean(!node)' : bool
+        Rust = \ () => $'(!node).is_some()' : bool
+    }
+
+:= ts_node_tag (node : dom_node) : string =
+    $'(!node && typeof !node.tagName === "string" ? !node.tagName.toLowerCase() : (!node && typeof !node.tag === \
+        "string" ? !node.tag : ""))' : string
+
+:= node_tag (node : dom_node) : string =
+    backend_switch {
+        TypeScript = \ () => ts_node_tag node
+        Rust = \ () => $'dom_tag(&!node)' : string
+    }
+
+:= node_text (node : dom_node) : string =
+    backend_switch {
+        TypeScript = \ () => $'(!node ? String(!node.textContent ?? "") : "")' : string
+        Rust = \ () => $'dom_text(&!node)' : string
+    }
+
+:= found_of (node : dom_node) : found_node = { present = node_present node; tag = node_tag node; text = node_text node }
+
+:= no_node () : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'undefined' : dom_node
+        Rust = \ () => $'None' : dom_node
+    }
+
+:= claimed_node (t : dom_table) (op : dom_op) : dom_node =
+    ?= op ?|
+    | ClaimElement (p, n, _, _) => child_at (node_at t p) n
+    | ClaimText (p, n, _, _) => child_at (node_at t p) n
+    | ClaimKeyed (p, k, _, _) => child_keyed (node_at t p) k
+    | _ => no_node ()
+
+:~ forget (t : dom_table) (lo : i32) (hi : i32) : () =
+    ? lo < hi
+    ?>
+        put t lo (no_node ())
+        forget t (lo + 1i32) hi
+    |: ()
+
+:= edit_value (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | SetValue (i, v) => set_value (node_at t i) v
+    | Remove (i, hi) =>
+        remove_node (node_at t i)
+        forget t i hi
+    | _ => ()
+
+:= edit_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | SetAttr (i, k, v) => set_attr (node_at t i) k v
+    | RemoveAttr (i, k) => remove_attr (node_at t i) k
+    | SetText (i, s) => set_text (node_at t i) s
+    | _ => edit_value t op
+
+:= claim_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | ClaimElement (p, n, i, _) => claim t p n i
+    | ClaimText (p, n, i, _) => claim t p n i
+    | ClaimKeyed (p, k, i, _) => claim_keyed t p k i
+    | _ => edit_op t op
+
+:= link_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | Append (p, c) => link t p c
+    | InsertBefore (p, c, b) => place t p c b
+    | _ => claim_op t op
+
+:= create_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | Create (i, s) => put t i (element_node s)
+    | CreateText (i, s) => put t i (text_node_of s)
+    | _ => link_op t op
+
+:= clone_template (t : dom_table) (p : i32) (tid : i32) (i : i32) : () =
+    put t i (cloned (node_at t (template_slot tid)))
+    link t p i
+
+:= ^ apply_op (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | DefineTemplate (tid, ops) => define_template t tid ops
+    | CloneTemplate (p, tid, i) => clone_template t p tid i
+    | _ => create_op t op
+
+:& := define_template (t : dom_table) (tid : i32) (ops : list dom_op) : () =
+    := scratch = new_table (element_node "div")
+    listm::iter (apply_op scratch) ops
+    put t (template_slot tid) (node_at scratch 1i32)
+
+:= apply_all (table : dom_table) (ops : list dom_op) : () = listm::iter (apply_op table) ops
+
+:= int_token (i : i32) : string = sm'::obj_to_string i
+
+:= edit_tokens (op : dom_op) : list string =
+    ?= op ?|
+    | SetAttr (i, k, v) => [ "3"; int_token i; k; v ]
+    | RemoveAttr (i, k) => [ "15"; int_token i; k ]
+    | SetText (i, s) => [ "5"; int_token i; s ]
+    | SetValue (i, v) => [ "6"; int_token i; v ]
+    | Remove (i, hi) => [ "7"; int_token i; int_token hi ]
+    | _ => []
+
+:= link_tokens (op : dom_op) : list string =
+    ?= op ?|
+    | Create (i, s) => [ "1"; int_token i; s ]
+    | CreateText (i, s) => [ "2"; int_token i; s ]
+    | Append (p, c) => [ "4"; int_token p; int_token c ]
+    | InsertBefore (p, c, b) => [ "8"; int_token p; int_token c; int_token b ]
+    | ClaimElement (p, n, i, _) => [ "9"; int_token p; int_token n; int_token i ]
+    | ClaimText (p, n, i, _) => [ "9"; int_token p; int_token n; int_token i ]
+    | ClaimKeyed (p, k, i, _) => [ "11"; int_token p; key_attr (); k; int_token i ]
+    | CloneTemplate (p, tid, i) => [ "14"; int_token p; int_token tid; int_token i ]
+    | _ => edit_tokens op
+
+:= mark_tokens (op : dom_op) : list string =
+    ?= op ?|
+    | Listen (id, i) => [ "3"; int_token id; "data-on-click"; int_token i ]
+    | ListenKey (id, i) => [ "3"; int_token id; "data-on-keyup"; int_token i ]
+    | ListenWheel (id, i) => [ "3"; int_token id; "data-on-wheel"; int_token i ]
+    | ListenEdge (id, i) => [ "3"; int_token id; "data-on-edge"; int_token i ]
+    | ListenInput (id, i) => [ "3"; int_token id; "data-on-input"; int_token i ]
+    | ListenChange (id, i) => [ "3"; int_token id; "data-on-change"; int_token i ]
+    | _ => []
+
+:= push_tokens (acc : list string) (tokens : list string) : list string = listm::fold (\ a x => x :: a) acc tokens
+
+:~ ^ push_op (acc : list string) (op : dom_op) : list string =
+    ?= op ?|
+    | DefineTemplate (tid, ops) => "13" :: listm::fold push_op (int_token tid :: "12" :: acc) ops
+    | _ => push_tokens acc (link_tokens op)
+
+:= encoded (ops : list dom_op) : string =
+    := applied = listm::fold push_op [] ops
+    := marked = listm::fold (\ a op => push_tokens a (mark_tokens op)) applied ops
+    sm'::concat_list (unicode::char_of 1i32) (listm::rev marked)
+
+:= hydrate_op (t : dom_table) (found : list hydration_mismatch) (op : dom_op) : list hydration_mismatch =
+    := verdict = mismatch_of op (found_of (claimed_node t op))
+    apply_op t op
+    ?= verdict ?| | Some m => m :: found | None => found
+
+:= hydrate_all (t : dom_table) (ops : list dom_op) : list hydration_mismatch =
+    listm::fold (hydrate_op t) [] ops |> listm::rev
+
+:| ^ boxed_graph m =
+    | BoxedGraph : graph m
+
+:= unboxed \* m. (b : boxed_graph m) : graph m =
+    ?= b ?|
+    | BoxedGraph g => g
+
+:! app_state m = { graph_cell : array_base (boxed_graph m); mounted_cell : array_base (mounted m); table : dom_table }
+
+:= new_state \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m =
+    := cell = am'::init_base 1i32 (\ _ => BoxedGraph g)
+    app_state { graph_cell = cell; mounted_cell = am'::init_base 1i32 (\ _ => st); table = t }
+
+:= state_graph \* m. ((app_state s) : app_state m) : graph m = unboxed (am'::index_base 0i32 s::graph_cell)
+
+:= state_mounted \* m. ((app_state s) : app_state m) : mounted m = am'::index_base 0i32 s::mounted_cell
+
+:= state_table \* m. ((app_state s) : app_state m) : dom_table = s::table
+
+:= store_graph \* m. ((app_state s) : app_state m) (g : graph m) : () = am'::set_base s::graph_cell 0i32 (BoxedGraph g)
+
+:= store_mounted \* m. ((app_state s) : app_state m) (st : mounted m) : () = am'::set_base s::mounted_cell 0i32 st
+
+:= store \* m. (s : app_state m) (g : graph m) (st : mounted m) : () =
+    store_graph s g
+    store_mounted s st
+
+:| dom_event_kind =
+    | ClickEvent
+    | InputEvent
+    | ChangeEvent
+    | KeyUpEvent
+    | WheelEvent
+    | ScrollEvent
+
+:= event_name (kind : dom_event_kind) : string =
+    ?= kind ?|
+    | ClickEvent => "click"
+    | InputEvent => "input"
+    | ChangeEvent => "change"
+    | KeyUpEvent => "keyup"
+    | WheelEvent => "wheel"
+    | ScrollEvent => "scroll"
+
+:= event_value (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!e.target.value)' : string
+        Rust = \ () => $'event_value(&!e)' : string
+    }
+
+:= event_change (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'(!e.target.checked ? "1" : "0") + ":" + String(!e.target.value)' : string
+        Rust = \ () => $'event_change(&!e)' : string
+    }
+
+:= event_key (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'(!e.shiftKey ? "1" : "0") + (!e.ctrlKey ? "1" : "0") + (!e.altKey ? "1" : "0") + ":" + \
+            String(!e.key)' : string
+        Rust = \ () => $'event_key(&!e)' : string
+    }
+
+:= event_wheel (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'(!e.deltaY < 0 ? "-1" : (!e.deltaY > 0 ? "1" : "0"))' : string
+        Rust = \ () => $'event_wheel(&!e)' : string
+    }
+
+:= event_edge (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'(() => { const t: any = !e.target; const a = t && t.getAttribute ? t.getAttribute("data-on-edge") : null; \
+            if (typeof a === "string") { const h = t.clientHeight, top = t.scrollTop, prev = t.__edgeTop; t.__edgeTop = top; \
+            const up = prev === undefined || top < prev, down = prev === undefined || top > prev; \
+            return top < 2 * h && up ? "-1" : (t.scrollHeight - top - h < 2 * h && down ? "1" : "0") } return "0" })()' : string
+        Rust = \ () => $'event_edge(&!e)' : string
+    }
+
+:= event_edge_wheel (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'(() => { let n: any = !e.target; const marked = (x: any) => typeof (x.getAttribute ? x.getAttribute("data-on-edge") : null) === "string"; \
+            while (n && marked(n) === false) { n = n.parentNode } \
+            if (n == null) { return "0" } const dy = !e.deltaY; if (dy < 0 && n.scrollTop <= 0) { return "-1" } \
+            return dy > 0 && n.scrollHeight - n.scrollTop - n.clientHeight <= 1 ? "1" : "0" })()' : string
+        Rust = \ () => $'event_edge_wheel(&!e)' : string
+    }
+
+:= add_capture_listener (node : dom_node) (name : string) (h : dom_event -> ()) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.addEventListener(!name, !h, { capture: true, passive: true })' : ()
+        Rust = \ () => $'dom_listen_capture(&!node, &*!name, !h)' : ()
+    }
+
+:= add_passive_listener (node : dom_node) (name : string) (h : dom_event -> ()) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.addEventListener(!name, !h, { passive: true })' : ()
+        Rust = \ () => $'dom_listen_passive(&!node, &*!name, !h)' : ()
+    }
+
+:= add_listener (node : dom_node) (name : string) (h : dom_event -> ()) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.addEventListener(!name, !h)' : ()
+        Rust = \ () => $'dom_listen(&!node, &*!name, !h)' : ()
+    }
+
+:= listen (node : dom_node) (kind : dom_event_kind) (h : dom_event -> ()) : () = add_listener node (event_name kind) h
+
+:= mark (t : dom_table) (op : dom_op) : () =
+    ?= op ?|
+    | Listen (id, i) => set_attr (node_at t id) "data-on-click" (sm'::obj_to_string i)
+    | ListenKey (id, i) => set_attr (node_at t id) "data-on-keyup" (sm'::obj_to_string i)
+    | ListenWheel (id, i) => set_attr (node_at t id) "data-on-wheel" (sm'::obj_to_string i)
+    | ListenEdge (id, i) => set_attr (node_at t id) "data-on-edge" (sm'::obj_to_string i)
+    | ListenInput (id, i) => set_attr (node_at t id) "data-on-input" (sm'::obj_to_string i)
+    | ListenChange (id, i) => set_attr (node_at t id) "data-on-change" (sm'::obj_to_string i)
+    | _ => ()
+
+:= host_dom_apply_encoded () : () =
+    global """
+        fn tok_n(it: &mut std::str::Split<'_, char>) -> i32 { it.next().and_then(|x| x.parse().ok()).unwrap_or(0) }
+        fn tok_s<'a>(it: &mut std::str::Split<'a, char>) -> &'a str { it.next().unwrap_or("") }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_apply_encoded(t: &DomTable, s: &str) { apply_encoded(*t, s) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_apply_encoded(t: &DomTable, s: &str) {
+            let mut it = s.split(char::from(1u8));
+            let mut stack: Vec<(DomTable, i32)> = vec![(t.clone(), 0)];
+            while let Some(op) = it.next() {
+                let cur = stack.last().map(|x| x.0.clone()).unwrap_or_else(|| t.clone());
+                let get = |id: i32| dom_table_get(&cur, id);
+                match op {
+                    "1" => { let i = tok_n(&mut it); dom_table_put(&cur, i, dom_element(tok_s(&mut it))) }
+                    "2" => { let i = tok_n(&mut it); dom_table_put(&cur, i, dom_text_node(tok_s(&mut it))) }
+                    "3" => { let i = tok_n(&mut it); let k = tok_s(&mut it); dom_set_attr(&get(i), k, tok_s(&mut it)) }
+                    "4" => { let p = tok_n(&mut it); let c = tok_n(&mut it); dom_append(&get(p), &get(c)) }
+                    "5" => { let i = tok_n(&mut it); dom_set_text(&get(i), tok_s(&mut it)) }
+                    "6" => { let i = tok_n(&mut it); dom_set_value(&get(i), tok_s(&mut it)) }
+                    "7" => { let i = tok_n(&mut it); let hi = tok_n(&mut it); dom_remove(&get(i)); for j in i..hi { dom_table_put(&cur, j, None) } }
+                    "8" => {
+                        let p = tok_n(&mut it); let c = tok_n(&mut it); let b = tok_n(&mut it);
+                        dom_insert_before(&get(p), &get(c), &get(b))
+                    }
+                    "9" => {
+                        let p = tok_n(&mut it); let n = tok_n(&mut it); let i = tok_n(&mut it);
+                        dom_table_put(&cur, i, dom_child_at(&get(p), n))
+                    }
+                    "11" => {
+                        let p = tok_n(&mut it); let name = tok_s(&mut it); let k = tok_s(&mut it); let i = tok_n(&mut it);
+                        dom_table_put(&cur, i, dom_child_keyed(&get(p), name, k))
+                    }
+                    "12" => { let tid = tok_n(&mut it); stack.push((dom_table_new(dom_element("div")), tid)) }
+                    "13" => {
+                        if stack.len() > 1 {
+                            let (scratch, tid) = stack.pop().unwrap();
+                            let outer = stack.last().map(|x| x.0.clone()).unwrap_or_else(|| t.clone());
+                            dom_table_put(&outer, 0 - tid - 1, dom_table_get(&scratch, 1))
+                        }
+                    }
+                    "14" => {
+                        let p = tok_n(&mut it); let tid = tok_n(&mut it); let i = tok_n(&mut it);
+                        dom_table_put(&cur, i, dom_clone(&get(0 - tid - 1)));
+                        dom_append(&get(p), &get(i))
+                    }
+                    "15" => { let i = tok_n(&mut it); dom_remove_attr(&get(i), tok_s(&mut it)) }
+                    _ => {}
+                }
+            }
+        }
+        """
+
+:= commit (table : dom_table) (ops : list dom_op) : () =
+    backend_switch {
+        TypeScript = \ () =>
+            apply_all table ops
+            listm::iter (mark table) ops
+        Rust = \ () =>
+            rust_dom ()
+            host_dom_apply_encoded ()
+            := text = encoded ops
+            $'dom_apply_encoded(&!table, &*!text)' : ()
+    }
+
+:= handler_of (e : dom_event) (name : string) : i32 =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(() => { let n: any = !e.target; while (n) { if (n.getAttribute && typeof n.getAttribute(!name) === \
+                "string") { return Number(n.getAttribute(!name)) } n = n.parentNode } return -1 })()'
+            : i32
+        Rust = \ () => $'dom_handler_of(&!e, &*!name)' : i32
+    }
+
+:= on_dom_click \* m. (s : app_state m) (i : i32) : () =
+    := written, g = take_written (click (state_graph s) (state_mounted s) i)
+    := (ops, st) = refresh_written written g (state_mounted s)
+    commit (state_table s) ops
+    store s g st
+
+:= on_dom_input \* m. (s : app_state m) (i : i32) (text : string) : () =
+    := written, g = take_written (type_in (state_graph s) (state_mounted s) i text)
+    := (ops, st) = refresh_written written g (state_mounted s)
+    commit (state_table s) ops
+    store s g st
+
+:= on_delegated_click \* m. (s : app_state m) (e : dom_event) : () =
+    := i = handler_of e "data-on-click"
+    ? i >= 0i32 ?> on_dom_click s i |: ()
+
+:= on_delegated_text \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
+    := i = handler_of e name
+    ? i >= 0i32 ?> on_dom_input s i (read e) |: ()
+
+:= on_delegated_sign \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
+    := w = read e
+    ? w = "0" ?> () |: on_delegated_text s name (\ _ => w) e
+
+:= on_delegated_wheel \* m. (s : app_state m) (e : dom_event) : () =
+    on_delegated_text s "data-on-wheel" event_wheel e
+    on_delegated_sign s "data-on-edge" event_edge_wheel e
+
+:= delegate \* m. (s : app_state m) : () =
+    := root = node_at (state_table s) 0i32
+    listen root ClickEvent (on_delegated_click s)
+    listen root InputEvent (on_delegated_text s "data-on-input" event_value)
+    listen root ChangeEvent (on_delegated_text s "data-on-change" event_change)
+    listen root KeyUpEvent (on_delegated_text s "data-on-keyup" event_key)
+    add_passive_listener root (event_name WheelEvent) (on_delegated_wheel s)
+    add_capture_listener root (event_name ScrollEvent) (on_delegated_sign s "data-on-edge" event_edge)
+
+:= start_with \* m. (ops : list dom_op) (g : graph m) (st : mounted m) (t : dom_table) : app_state m =
+    := s = new_state g st t
+    commit t ops
+    delegate s
+    s
+
+:= start_app \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m = start_with (ops_of st) g st t
+
+:= on_dom_push \* m. (s : app_state m) (f : graph m -> graph m) : () =
+    := written, g = take_written (f (state_graph s))
+    := (ops, st) = refresh_written written g (state_mounted s)
+    commit (state_table s) ops
+    store s g st
+
+:= event_detail (e : dom_event) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!e.detail)' : string
+        Rust = \ () => $'event_detail(&!e)' : string
+    }
+
+:= on_custom \* m. (s : app_state m) (name : string) (f : string -> graph m -> graph m) : () =
+    add_listener (node_at (state_table s) 0i32) name \ e => on_dom_push s (f (event_detail e))
+
+:= on_hash \* m. (s : app_state m) (f : string -> graph m -> graph m) : () =
+    on_hash_change (\ () => on_dom_push s (f (location_hash ())))
+
+:= bind_hash \* m. (s : app_state m) (c : signal m string) : () =
+    on_dom_push s (\ h => set h c (location_hash ()))
+    on_hash s (\ text h => set h c text)
+
+:= hydrate_checked \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m * list hydration_mismatch =
+    := s = new_state g st t
+    := ops = hydrate_plan st
+    := found = hydrate_all t ops
+    listm::iter (mark t) ops
+    delegate s
+    s, found
+
+:= hydrate_app \* m. (g : graph m) (st : mounted m) (t : dom_table) : app_state m = fst (hydrate_checked g st t)
+
+:= text_of (node : dom_node) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!node.textContent)' : string
+        Rust = \ () => $'dom_text(&!node)' : string
+    }
+
+:= same_node (a : dom_node) (b : dom_node) : bool =
+    backend_switch {
+        TypeScript = \ () => $'Object.is(!a, !b)' : bool
+        Rust = \ () => $'dom_same(&!a, &!b)' : bool
+    }
+
+:= install_fake_element () : () =
+    $'(globalThis as any).fakeEl = (tag: any) => ({ tag, kids: [] as any[], attrs: {} as any })' : ()
+
+:= install_fake_tree () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
+        { drop(c) { this.kids = this.kids.filter((k: any) => (k === c) === false) }, \
+        remove() { this.parentNode.drop(this) } }) }'
+    : ()
+
+:= install_fake_append () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
+        { appendChild(c) { if (c.parentNode) { c.parentNode.drop(c) }; c.parentNode = this; this.kids.push(c) } }) }'
+    : ()
+
+:= install_fake_attrs () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), { setAttribute(k, \
+        v) { this.attrs[k] = v }, removeAttribute(k) { delete this.attrs[k] }, \
+        getAttribute(k) { return this.attrs[k] } }) }'
+    : ()
+
+:= install_fake_nodes () : () =
+    install_fake_element ()
+    install_fake_tree ()
+    install_fake_append ()
+    install_fake_attrs ()
+
+:= install_fake_insert () : () =
+    $'{ const mk3 = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.assign(mk3(t), \
+        { insertBefore(c, r) { this.appendChild(c); this.kids.pop(); \
+        this.kids.splice(this.kids.indexOf(r), 0, c) } }) }'
+    : ()
+
+:= install_fake_typing () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), { \
+        type(v) { this.value = v; this.fire("input", { target: this }) }, \
+        choose(v) { this.value = v; this.fire("change", { target: this }) } }) }'
+    : ()
+
+:= install_fake_press () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
+        { press(k) { this.fire("keyup", { key: k, target: this }) } }) }'
+    : ()
+
+:= install_fake_scroll () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
+        { scroll(dy) { this.fire("wheel", { deltaY: dy, target: this }) } }) }'
+    : ()
+
+:= install_fake_edge () : () =
+    $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
+        { edge(side) { this.clientHeight = 100; this.scrollHeight = 1100; this.scrollTop = side < 0 ? 0 : (side > 0 ? 1000 : 500); \
+        this.fire("scroll", { target: this }) }, \
+        scrollAt(top) { this.clientHeight = 100; this.scrollHeight = 1100; this.scrollTop = top; this.fire("scroll", { target: this }) } }) }'
+    : ()
+
+:= install_fake_child_nodes () : () =
+    $'{ const mk4 = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => \
+        Object.defineProperty(mk4(t), "childNodes", { get() { return this.kids } }) }'
+    : ()
+
+:= install_fake_events () : () =
+    $'{ const mk = (globalThis as any).fakeEl; (globalThis as any).fakeEl = (t: any) => Object.assign(mk(t), \
+        { addEventListener(e, h) { this["on" + e] = h }, fire(name, e) { let n: any = this; \
+        while (n) { if (n["on" + name]) { n["on" + name](e) } n = n.parentNode } }, click() { this.fire("click", \
+        { target: this }) } }) }'
+    : ()
+
+:= install_fake_inputs () : () =
+    install_fake_events ()
+    install_fake_typing ()
+    install_fake_press ()
+    install_fake_scroll ()
+    install_fake_edge ()
+    install_fake_insert ()
+    install_fake_child_nodes ()
+
+:= fake_document_ts () : dom_node =
+    install_fake_nodes ()
+    install_fake_inputs ()
+    $'globalThis.document = { createElement: (globalThis as any).fakeEl, \
+        createElementNS: (_ns: any, tag: any) => (globalThis as any).fakeEl(tag), \
+        createTextNode: (textContent: any) => ({ textContent }) } as any'
+    : ()
+    element_node "root"
+
+:= fake_document () : dom_node =
+    backend_switch {
+        TypeScript = \ () => fake_document_ts ()
+        Rust = \ () => element_node "root"
+    }
+
+:= counter_table (g : graph probe_model) : dom_table * mounted probe_model =
+    := table = new_table (fake_document ())
+    := m = mount_counter g
+    apply_all table (ops_of m)
+    table, m
+
+:= after_set (g : graph probe_model) (table : dom_table) (m : mounted probe_model) : () =
+    apply_all table (fst (refresh (set g (a_signal ()) 7i32) m))
+
+///> typescript
+:# a_set_rewrites_the_same_text_node_in_place =
+    := g = probe_graph ()
+    := (table, m) = counter_table g
+    := before = node_at table 4i32
+    after_set g table m
+    (same_node before (node_at table 4i32), text_of before) |> _assert_eq (!+, "7")
+
+///> rust
+:# a_set_rewrites_the_same_text_node_in_place_on_rust =
+    := g = probe_graph ()
+    := (table, m) = counter_table g
+    := before = node_at table 4i32
+    after_set g table m
+    (same_node before (node_at table 4i32), text_of before) |> _assert_eq (!+, "7")
+
+:= click_node (node : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.click()' : ()
+        Rust = \ () => $'dom_click(&!node)' : ()
+    }
+
+:= clicker_app (t : dom_table) : app_state probe_model =
+    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (clicker_view ()) (start ())) t
+
+:= clicked_text () : bool * string =
+    := t = new_table (fake_document ())
+    := _ = clicker_app t
+    := before = node_at t 3i32
+    click_node (node_at t 4i32)
+    same_node before (node_at t 3i32), text_of before
+
+///> typescript
+:# a_dom_click_runs_the_handler_and_rewrites_the_same_text_node =
+    clicked_text () |> _assert_eq (!+, "1")
+
+///> rust
+:# a_dom_click_runs_the_handler_and_rewrites_the_same_text_node_on_rust =
+    clicked_text () |> _assert_eq (!+, "1")
+
+///> typescript
+:# attributes_reach_the_dom_unescaped =
+    := (table, _) = counter_table (probe_graph ())
+    (attr_of (node_at table 1i32) "class", attr_of (node_at table 9i32) "href") |> _assert_eq ("app", "/docs?a=1&b=2")
+
+///> rust
+:# attributes_reach_the_dom_unescaped_on_rust =
+    := (table, _) = counter_table (probe_graph ())
+    (attr_of (node_at table 1i32) "class", attr_of (node_at table 9i32) "href") |> _assert_eq ("app", "/docs?a=1&b=2")
+
+:= type_node (node : dom_node) (v : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.type(!v)' : ()
+        Rust = \ () => $'dom_type(&!node, &*!v)' : ()
+    }
+
+:= value_of (node : dom_node) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!node.value)' : string
+        Rust = \ () => $'dom_value(&!node)' : string
+    }
+
+:= echo_app (t : dom_table) : app_state probe_model =
+    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (echo_view ()) (start ())) t
+
+:= typed_text () : bool * string * string =
+    := t = new_table (fake_document ())
+    := _ = echo_app t
+    := before = node_at t 4i32
+    := input = node_at t 3i32
+    type_node input "hi"
+    same_node before (node_at t 4i32), text_of before, value_of input
+
+///> typescript
+:# typing_into_a_dom_input_rewrites_the_bound_text_in_place =
+    typed_text () |> _assert_eq (!+, "hi", "hi")
+
+///> rust
+:# typing_into_a_dom_input_rewrites_the_bound_text_in_place_on_rust =
+    typed_text () |> _assert_eq (!+, "hi", "hi")
+
+:= kid_count (node : dom_node) : i32 =
+    backend_switch {
+        TypeScript = \ () => $'!node.kids.length' : i32
+        Rust = \ () => $'dom_kid_count(&!node)' : i32
+    }
+
+:= row_text (node : dom_node) (i : i32) : string =
+    backend_switch {
+        TypeScript = \ () => $'String(!node.kids[!i].kids[0].kids[0].textContent)' : string
+        Rust = \ () => $'dom_row_text(&!node, !i)' : string
+    }
+
+:= rows_table (a : list string) (b : list string) : dom_table =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph a) 0i32 (ledger_rows ()) (start ())
+    apply_all t (ops_of m)
+    apply_all t (fst (refresh (rows_graph b) m))
+    t
+
+:= row_texts (body : dom_node) : i32 * string * string * string =
+    kid_count body, row_text body 0i32, row_text body 1i32, row_text body 2i32
+
+:= keyed_dom () : i32 * i32 * string * string =
+    := abc = [ "a"; "b"; "c" ]
+    := body = node_at (rows_table abc [ "a"; "c"; "d" ]) 2i32
+    kid_count (node_at (rows_table abc abc) 2i32), kid_count body, row_text body 1i32, row_text body 2i32
+
+///> typescript
+:# a_removed_key_detaches_its_row_and_a_new_key_appends_one =
+    keyed_dom () |> _assert_eq (3i32, 3i32, "c", "d")
+
+///> rust
+:# a_removed_key_detaches_its_row_and_a_new_key_appends_one_on_rust =
+    keyed_dom () |> _assert_eq (3i32, 3i32, "c", "d")
+
+:= removed_range (ops : list dom_op) : option (i32 * i32) =
+    listm::fold (\ acc op => ?= op ?| | Remove (i, hi) => Some (i, hi) | _ => acc) None ops
+
+:= empty_at (t : dom_table) (i : i32) : bool = same_node (node_at t i) (no_node ())
+
+:= forgets_a_removed_row (batched : bool) : bool * bool * bool =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph [ "a"; "b"; "c" ]) 0i32 (ledger_rows ()) (start ())
+    ? batched ?> commit t (ops_of m) |: apply_all t (ops_of m)
+    := ops = fst (refresh (rows_graph [ "a"; "c" ]) m)
+    ?= removed_range ops ?|
+    | Some (i, hi) =>
+        := held = empty_at t i = false
+        ? batched ?> commit t ops |: apply_all t ops
+        held, hi > i + 1i32, empty_at t i && empty_at t (hi - 1i32)
+    | None => !-, !-, !-
+
+///> typescript
+:# a_removed_row_leaves_the_node_table =
+    forgets_a_removed_row false |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# a_removed_row_leaves_the_node_table_on_rust =
+    (forgets_a_removed_row false, forgets_a_removed_row true) |> _assert_eq ((!+, !+, !+), (!+, !+, !+))
+
+:= rows_committed (a : list string) (b : list string) : dom_table =
+    := t = new_table (fake_document ())
+    := m = mount (rows_graph a) 0i32 (ledger_rows ()) (start ())
+    commit t (ops_of m)
+    commit t (fst (refresh (rows_graph b) m))
+    t
+
+:= batch_and_direct_rows () : (i32 * string * string * string) * (i32 * string * string * string) =
+    := direct = row_texts (node_at (rows_table [ "a"; "b"; "c" ] [ "c"; "a"; "d" ]) 2i32)
+    direct, row_texts (node_at (rows_committed [ "a"; "b"; "c" ] [ "c"; "a"; "d" ]) 2i32)
+
+///> rust
+:# a_committed_batch_builds_the_same_keyed_rows_as_per_op_apply =
+    := direct, batched = batch_and_direct_rows ()
+    batched |> _assert_eq direct
+
+:= template_ops () : list dom_op =
+    [
+        DefineTemplate (1i32, [ Create (1i32, "li"); CreateText (2i32, "x"); Append (1i32, 2i32) ])
+        CloneTemplate (0i32, 1i32, 5i32)
+        Listen (5i32, 9i32)
+    ]
+
+:= template_committed () : string * string =
+    := t = new_table (fake_document ())
+    commit t (template_ops ())
+    text_of (child_at (node_at t 5i32) 0i32), attr_of (node_at t 5i32) "data-on-click"
+
+///> rust
+:# a_committed_template_clone_carries_its_text_and_click_mark =
+    template_committed () |> _assert_eq ("x", "9")
+
+///> rust
+:# encoded_ops_are_opcode_then_args_with_marks_last =
+    encoded [ Listen (1i32, 3i32); Create (1i32, "p"); SetText (1i32, "hi") ]
+    |> sm'::replace (unicode::char_of 1i32) "|"
+    |> _assert_eq "1|1|p|5|1|hi|3|1|data-on-click|3"
+
+:= reordered_dom () : i32 * string * string * string =
+    row_texts (node_at (rows_table [ "a"; "b"; "c" ] [ "c"; "a"; "b" ]) 2i32)
+
+///> typescript
+:# a_reorder_moves_the_same_row_nodes_into_the_new_key_order =
+    reordered_dom () |> _assert_eq (3i32, "c", "a", "b")
+
+///> rust
+:# a_reorder_moves_the_same_row_nodes_into_the_new_key_order_on_rust =
+    reordered_dom () |> _assert_eq (3i32, "c", "a", "b")
+
+:= reversed_dom () : i32 * string * string * string =
+    row_texts (node_at (rows_table [ "a"; "b"; "c" ] [ "c"; "b"; "a" ]) 2i32)
+
+///> typescript
+:# a_reversed_list_lands_in_reverse_order_through_insert_before =
+    reversed_dom () |> _assert_eq (3i32, "c", "b", "a")
+
+///> rust
+:# a_reversed_list_lands_in_reverse_order_through_insert_before_on_rust =
+    reversed_dom () |> _assert_eq (3i32, "c", "b", "a")
+
+:= choose_node (node : dom_node) (v : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.choose(!v)' : ()
+        Rust = \ () => $'dom_choose(&!node, &*!v)' : ()
+    }
+
+:= edge_node (node : dom_node) (side : i32) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.edge(!side)' : ()
+        Rust = \ () => $'dom_edge(&!node, !side)' : ()
+    }
+
+:= scroll_node (node : dom_node) (dy : f64) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.scroll(!dy)' : ()
+        Rust = \ () => $'dom_scroll(&!node, !dy)' : ()
+    }
+
+:= press_node (node : dom_node) (k : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.press(!k)' : ()
+        Rust = \ () => $'dom_press(&!node, &*!k)' : ()
+    }
+
+:= started \* m k. (g : graph m) (v : view m k) : dom_table =
+    := t = new_table (fake_document ())
+    := _ = start_app g (mount g 0i32 v (start ())) t
+    t
+
+:= picked_dom () : string * string =
+    := t = started (probe_graph ()) (picker_view ())
+    choose_node (node_at t 3i32) "b"
+    := chosen = text_of (node_at t 9i32)
+    press_node (node_at t 8i32) "Enter"
+    chosen, text_of (node_at t 9i32)
+
+///> typescript
+:# a_chosen_option_and_a_released_key_reach_the_bound_text_as_typed_events =
+    picked_dom () |> _assert_eq ("b", "enter")
+
+///> rust
+:# a_chosen_option_and_a_released_key_reach_the_bound_text_as_typed_events_on_rust =
+    picked_dom () |> _assert_eq ("b", "enter")
+
+:= wheeled_dom () : string * string =
+    := t = started (probe_graph ()) (wheel_view ())
+    scroll_node (node_at t 2i32) (0.0 - 3.0)
+    := up = text_of (node_at t 3i32)
+    scroll_node (node_at t 2i32) 120.0
+    up, text_of (node_at t 3i32)
+
+///> typescript
+:# a_wheel_notch_reaches_the_bound_text_as_the_sign_of_delta_y =
+    wheeled_dom () |> _assert_eq ("-1", "1")
+
+///> rust
+:# a_wheel_notch_reaches_the_bound_text_as_the_sign_of_delta_y_on_rust =
+    wheeled_dom () |> _assert_eq ("-1", "1")
+
+:= edged_dom () : string * string * string =
+    := t = started (probe_graph ()) (edge_view ())
+    edge_node (node_at t 2i32) (0i32 - 1i32)
+    := top = text_of (node_at t 3i32)
+    edge_node (node_at t 2i32) 0i32
+    := middle = text_of (node_at t 3i32)
+    edge_node (node_at t 2i32) 1i32
+    top, middle, text_of (node_at t 3i32)
+
+///> typescript
+:# a_scroll_near_either_edge_reaches_the_bound_text_as_its_side_and_the_middle_is_silent =
+    edged_dom () |> _assert_eq ("-1", "-1", "1")
+
+///> rust
+:# a_scroll_near_either_edge_reaches_the_bound_text_as_its_side_and_the_middle_is_silent_on_rust =
+    edged_dom () |> _assert_eq ("-1", "-1", "1")
+
+:= served \* m k. (g : graph m) (v : view m k) : dom_node * dom_table * mounted m =
+    := root = fake_document ()
+    := server = new_table root
+    := m = mount g 0i32 v (start ())
+    apply_all server (ops_of m)
+    root, server, m
+
+:= hydrated_pair \* m k. (g : graph m) (v : view m k) : dom_table * dom_table =
+    := root, server, m = served g v
+    := client = new_table root
+    := _ = hydrate_app g m client
+    server, client
+
+:= claimed (a : dom_table) (b : dom_table) (i : i32) : bool = same_node (node_at a i) (node_at b i)
+
+:= hydrated_click () : bool * bool * string =
+    := s, c = hydrated_pair (probe_graph ()) (clicker_view ())
+    := held = claimed s c 3i32
+    click_node (node_at c 4i32)
+    held, claimed s c 4i32, text_of (node_at s 3i32)
+
+///> typescript
+:# a_hydrated_app_claims_the_server_nodes_and_its_click_patches_them_in_place =
+    hydrated_click () |> _assert_eq (!+, !+, "1")
+
+///> rust
+:# a_hydrated_app_claims_the_server_nodes_and_its_click_patches_them_in_place_on_rust =
+    hydrated_click () |> _assert_eq (!+, !+, "1")
+
+:= mismatch_texts \* m. (g : graph m) (st : mounted m) (t : dom_table) : list string =
+    snd (hydrate_checked g st t) |> listm::map mismatch_text
+
+:= tampered_hydration (tamper : bool) : list string =
+    := root, s, m = served (probe_graph ()) (clicker_view ())
+    := _ = ? tamper ?> set_text (node_at s 3i32) "tampered" |: ()
+    mismatch_texts (probe_graph ()) m (new_table root)
+
+///> typescript
+:# a_hydration_over_tampered_server_text_names_one_mismatch_and_a_clean_one_names_none =
+    := clean = tampered_hydration !-
+    := tampered : i32 = listm::length (tampered_hydration !+)
+    (clean, tampered) |> _assert_eq ([], 1i32)
+
+///> rust
+:# a_hydration_over_tampered_server_text_names_one_mismatch_and_a_clean_one_names_none_on_rust =
+    := clean = tampered_hydration !-
+    := tampered : i32 = listm::length (tampered_hydration !+)
+    (clean, tampered) |> _assert_eq ([], 1i32)
+
+:= hydrated_rows (items : list string) : bool * bool * string * string =
+    := s, c = hydrated_pair (rows_graph items) (ledger_rows ())
+    claimed s c 3i32, claimed s c 6i32, attr_of (node_at c 3i32) (key_attr ()), attr_of (node_at c 6i32) (key_attr ())
+
+///> typescript
+:# keyed_rows_hydrate_onto_the_server_row_with_their_data_key =
+    := ~items = [ "a"; "b" ]
+    hydrated_rows items |> _assert_eq (!+, !+, "b", "a")
+
+///> rust
+:# keyed_rows_hydrate_onto_the_server_row_with_their_data_key_on_rust =
+    := ~items = [ "a"; "b" ]
+    hydrated_rows items |> _assert_eq (!+, !+, "b", "a")
+
+:= void_tag (tag : string) : bool = listm'::contains tag [ "input"; "br"; "img"; "hr"; "meta"; "link" ]
+
+:= drop_text (n : i32) (s : string) : string = sm'::substring n ((sm'::length s : i32) - n) s
+
+:~ ^ set_attrs (e : dom_node) (s : string) : () =
+    := eq : i32 = sm'::index_of "=\"" s
+    ? eq < 0i32 ?> () |: set_attr_at e (sm'::trim (sm'::substring 0i32 eq s)) (drop_text (eq + 2i32) s)
+
+:& :~ set_attr_at (e : dom_node) (name : string) (after : string) : () =
+    := close : i32 = sm'::index_of "\"" after
+    set_attr e name (xml::decode_entities (sm'::substring 0i32 close after))
+    set_attrs e (drop_text (close + 1i32) after)
+
+:~ opened (inner : string) : string * dom_node =
+    := sp : i32 = sm'::index_of " " inner
+    := tag = ? sp < 0i32 ?> inner |: sm'::substring 0i32 sp inner
+    := e = element_node tag
+    set_attrs e (? sp < 0i32 ?> "" |: drop_text sp inner)
+    tag, e
+
+:~ pushed (tag : string) (e : dom_node) (stack : list dom_node) : list dom_node = ? void_tag tag ?> stack |: e :: stack
+
+:~ ^ parse_rest (s : string) (stack : list dom_node) : () =
+    ?= stack ?|
+    | top :: _ => parse_at s top stack
+    | [] => ()
+
+:& :~ parse_at (s : string) (top : dom_node) (stack : list dom_node) : () =
+    ? s = ""
+    ?> ()
+    |? sm'::starts_with "<" s
+    ?> parse_tag s top stack
+    |: parse_text s top stack
+
+:& :~ parse_tag (s : string) (top : dom_node) (stack : list dom_node) : () =
+    ? sm'::starts_with "<!---->" s
+    ?> parse_marker s top stack
+    |? sm'::starts_with "</" s
+    ?> parse_close s stack
+    |: parse_open s top stack
+
+:& :~ parse_close (s : string) (stack : list dom_node) : () =
+    ?= stack ?|
+    | _ :: below => parse_rest (drop_text ((sm'::index_of ">" s : i32) + 1i32) s) below
+    | [] => ()
+
+:& :~ parse_marker (s : string) (top : dom_node) (stack : list dom_node) : () =
+    append_to top (text_node_of "")
+    parse_rest (drop_text 7i32 s) stack
+
+:& :~ parse_open (s : string) (top : dom_node) (stack : list dom_node) : () =
+    := gt : i32 = sm'::index_of ">" s
+    := tag, e = opened (sm'::substring 1i32 (gt - 1i32) s)
+    append_to top e
+    parse_rest (drop_text (gt + 1i32) s) (pushed tag e stack)
+
+:& :~ parse_text (s : string) (top : dom_node) (stack : list dom_node) : () =
+    := lt : i32 = sm'::index_of "<" s
+    append_to top (text_node_of (xml::decode_entities (? lt < 0i32 ?> s |: sm'::substring 0i32 lt s)))
+    parse_rest (? lt < 0i32 ?> "" |: drop_text lt s) stack
+
+:= parse_into (root : dom_node) (html : string) : () = parse_rest html [ root ]
+
+:= ts_count_with (method : string) : () =
+    $'{ const g: any = globalThis; const d: any = g.document; const f = d[!method]; \
+        d[!method] = (t: any) => { g.createCount = g.createCount + 1; return f(t) } }' : ()
+
+:= ts_count_creates () : () =
+    $'(globalThis as any).createCount = 0' : ()
+    ts_count_with "createElement"
+    ts_count_with "createTextNode"
+
+:= count_creates () : () =
+    backend_switch {
+        TypeScript = \ () => ts_count_creates ()
+        Rust = \ () => $'dom_creates_reset()' : ()
+    }
+
+:= creates () : i32 =
+    backend_switch {
+        TypeScript = \ () => $'(globalThis as any).createCount' : i32
+        Rust = \ () => $'dom_creates()' : i32
+    }
+
+:= ssr_root (markup : string) : dom_node =
+    := root = fake_document ()
+    parse_into root markup
+    count_creates ()
+    root
+
+:= ssr_hydrated \* m k. (g : graph m) (v : view m k) : dom_table * i32 =
+    := client = new_table (ssr_root (rendered_text g v))
+    := found = hydrate_checked g (mount g 0i32 v (start ())) client
+    client, (listm::length (snd found) : i32)
+
+:= ssr_clicked () : i32 * i32 * bool * string =
+    := c, misses = ssr_hydrated (probe_graph ()) (clicker_view ())
+    := before = node_at c 3i32
+    click_node (node_at c 4i32)
+    misses, creates (), same_node before (node_at c 3i32), text_of (node_at c 3i32)
+
+///> typescript
+:# a_server_rendered_counter_hydrates_and_its_click_patches_with_zero_creates =
+    ssr_clicked () |> _assert_eq (0i32, 0i32, !+, "1")
+
+///> rust
+:# a_server_rendered_counter_hydrates_and_its_click_patches_with_zero_creates_on_rust =
+    ssr_clicked () |> _assert_eq (0i32, 0i32, !+, "1")
+
+:= ssr_typed () : i32 * i32 * bool * string =
+    := c, misses = ssr_hydrated (probe_graph ()) (echo_view ())
+    := before = node_at c 4i32
+    type_node (node_at c 3i32) "hi"
+    misses, creates (), same_node before (node_at c 4i32), text_of (node_at c 4i32)
+
+///> typescript
+:# a_server_rendered_input_hydrates_and_typing_patches_the_bound_text_with_zero_creates =
+    ssr_typed () |> _assert_eq (0i32, 0i32, !+, "hi")
+
+///> rust
+:# a_server_rendered_input_hydrates_and_typing_patches_the_bound_text_with_zero_creates_on_rust =
+    ssr_typed () |> _assert_eq (0i32, 0i32, !+, "hi")
+
+:== pick_model = { items : list string; picked : string }
+
+:= items_of () : signal pick_model (list string) =
+    signal {
+        id = 0i32
+        read = \(x : pick_model) => x::items
+        write = \(x : pick_model) (v : list string) => { x with items = v }
+        lineage = []
+    }
+
+:= picked_of () : signal pick_model string =
+    signal {
+        id = 1i32
+        read = \(x : pick_model) => x::picked
+        write = \(x : pick_model) (v : string) => { x with picked = v }
+        lineage = []
+    }
+
+:= add_b (g : graph pick_model) : graph pick_model = set g (items_of ()) (listm::append (get g (items_of ())) [ "b" ])
+
+:= pick_row (s : string) : view pick_model flow =
+    on_click (\ g => set g (picked_of ()) s) (el (Basic ParaTag) [] [ text s ])
+
+:= pick_view () : view pick_model flow =
+    el (Basic DivTag) []
+        [
+            el (Basic ParaTag) [] [ bound (picked_of ()) id; on_click add_b (el (Basic SpanTag) [] [ text "+" ]) ]
+            el (Basic DivTag) [] [ each (items_of ()) id pick_row ]
+        ]
+
+:= picked_after_clicks () : string * string =
+    := t = new_table (fake_document ())
+    := g = empty { items = [ "a" ]; picked = "" }
+    := _ = start_app g (mount g 0i32 (pick_view ()) (start ())) t
+    click_node (child_keyed (node_at t 6i32) "a")
+    := first = text_of (node_at t 3i32)
+    click_node (node_at t 4i32)
+    click_node (child_keyed (node_at t 6i32) "b")
+    first, text_of (node_at t 3i32)
+
+///> typescript
+:# a_row_added_after_start_takes_clicks_like_a_row_mounted_at_start =
+    picked_after_clicks () |> _assert_eq ("a", "b")
+
+///> rust
+:# a_row_added_after_start_takes_clicks_like_a_row_mounted_at_start_on_rust =
+    picked_after_clicks () |> _assert_eq ("a", "b")
+
+:= fire_custom (node : dom_node) (name : string) (detail : string) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.fire(!name, { detail: !detail, target: !node })' : ()
+        Rust = \ () =>
+            $'dom_dispatch(&!node, &*!name, \
+                DomEvent { value: (*!detail).to_string(), ..Default::default() })'
+            : ()
+    }
+
+:= pushed_rows () : i32 * i32 =
+    := t = new_table (fake_document ())
+    := g = empty { items = [ "a" ]; picked = "" }
+    := s = start_app g (mount g 0i32 (pick_view ()) (start ())) t
+    on_custom s "feed" (\ d h => set h (items_of ()) (listm::append (get h (items_of ())) [ d ]))
+    := before = kid_count (node_at t 6i32)
+    fire_custom (node_at t 0i32) "feed" "z"
+    before, kid_count (node_at t 6i32)
+
+///> typescript
+:# a_custom_event_on_the_root_pushes_its_detail_into_the_model =
+    pushed_rows () |> _assert_eq (1i32, 2i32)
+
+///> rust
+:# a_custom_event_on_the_root_pushes_its_detail_into_the_model_on_rust =
+    pushed_rows () |> _assert_eq (1i32, 2i32)
+
+:== wide_model =
+    {
+        f0 : i32
+        f1 : i32
+        f2 : i32
+        f3 : i32
+        f4 : i32
+        f5 : i32
+        f6 : i32
+        f7 : i32
+        f8 : i32
+        f9 : i32
+        f10 : i32
+        f11 : i32
+        f12 : i32
+        f13 : i32
+    }
+
+:= wide_start () : wide_model =
+    {
+        f0 = 0i32
+        f1 = 1i32
+        f2 = 2i32
+        f3 = 3i32
+        f4 = 4i32
+        f5 = 5i32
+        f6 = 6i32
+        f7 = 7i32
+        f8 = 8i32
+        f9 = 9i32
+        f10 = 10i32
+        f11 = 11i32
+        f12 = 12i32
+        f13 = 13i32
+    }
+
+:= wide_last_field () : i32 =
+    := t = new_table (fake_document ())
+    := g = empty (wide_start ())
+    := s = start_app g (mount g 0i32 (el (Basic ParaTag) [] [ text "wide" ]) (start ())) t
+    := m = model_of (state_graph s)
+    m::f13
+
+///> rust
+:# an_app_over_a_model_wider_than_twelve_fields_starts_and_reads_back =
+    wide_last_field () |> _assert_eq 13i32
+
+///> rust
+:# an_app_can_mount_into_a_named_element =
+    := found = found_of (node_by_id "weather-tab")
+    (found::present, found::tag)
+    |> _assert_eq (true, "div")
+
+///> typescript
+:# a_logged_line_reaches_the_console_host =
+    log_line "dice ready"
+    last_logged () |> _assert_eq "dice ready"
+
+///> rust
+:# a_logged_line_reaches_the_console_host_on_rust =
+    log_line "dice ready"
+    last_logged () |> _assert_eq "dice ready"
+
+///> rust
+:# a_set_hash_and_a_navigate_are_read_back_on_rust =
+    set_hash "#tab=2"
+    navigate "/dice"
+    (location_hash (), location_path ()) |> _assert_eq ("#tab=2", "/dice")
+
+:= hash_bound () : string * string =
+    := t = new_table (fake_document ())
+    := g = empty { items = [ "a" ]; picked = "" }
+    := s = start_app g (mount g 0i32 (pick_view ()) (start ())) t
+    set_hash "#first"
+    bind_hash s (picked_of ())
+    := at_bind = get (state_graph s) (picked_of ())
+    set_hash "#tab=3"
+    at_bind, get (state_graph s) (picked_of ())
+
+///> rust
+:# a_bound_hash_signal_takes_the_current_hash_then_follows_hash_changes_on_rust =
+    hash_bound () |> _assert_eq ("#first", "#tab=3")
+
+:= edge_log (e : edge_event) (g : graph probe_model) : graph probe_model = set g (label_signal ()) (get g (label_signal ()) ++# sm'::obj_to_string e::side ++# ";")
+
+:= edge_log_view () : view probe_model flow = el (Basic DivTag) [] [ on_edge edge_log (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
+
+:= scroll_at (node : dom_node) (top : i32) : () = $'!node.scrollAt(!top)' : ()
+
+:= edge_moves () : string =
+    := t = started (probe_graph ()) (edge_log_view ())
+    := n = node_at t 2i32
+    scroll_at n 500i32
+    scroll_at n 100i32
+    scroll_at n 150i32
+    scroll_at n 950i32
+    scroll_at n 900i32
+    scroll_at n 0i32
+    scroll_node n (0.0 - 3.0)
+    text_of (node_at t 3i32)
+
+///> typescript
+:# an_edge_fires_only_while_moving_toward_it_and_a_wheel_at_the_top_still_grows =
+    edge_moves () |> _assert_eq "-1;1;-1;-1;"

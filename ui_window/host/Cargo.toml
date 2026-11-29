@@ -1,0 +1,18 @@
+[package]
+name = "ui_window_host"
+version = "0.0.1"
+edition = "2024"
+
+[package.metadata.spiral]
+entry = "../ui_window_host.spi"
+output = "host.rs"
+
+[[bin]]
+name = "ui_window_host"
+path = "host.rs"
+
+[workspace]
+
+[dependencies]
+tao = "0.37"
+wry = "0.57"

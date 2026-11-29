@@ -5,6 +5,8 @@
 :< sm'_operators
 :< ui_signals
 
+:= key_attr () : string = "data-key"
+
 :! phrasing = ()
 
 :! flow = ()
@@ -21,11 +23,18 @@
 
 :! choice = ()
 
+:! glyph = ()
+
 :| attr e =
     | Class :: \* e. string -> attr e
+    | Title :: \* e. string -> attr e
     | Href :: string -> attr anchor
     | ViewBox :: string -> attr canvas
     | D :: string -> attr shape
+    | Fill :: string -> attr shape
+    | X :: string -> attr glyph
+    | Y :: string -> attr glyph
+    | Anchor :: string -> attr glyph
 
 :! table_part = ()
 
@@ -66,6 +75,7 @@
 :| graphic_tag e k c =
     | SvgTag :: graphic_tag canvas phrasing svg_part
     | PathTag :: graphic_tag shape svg_part no_children
+    | SvgTextTag :: graphic_tag glyph svg_part phrasing
 
 :| more_tag e k c =
     | Control :: \* e k c. control_tag e k c -> more_tag e k c
@@ -83,7 +93,7 @@
 
 :| leaf m =
     | Text : string
-    | Bound : graph m -> string
+    | Bound : list i32 * (graph m -> string)
 
 :| input_view m =
     | InputOf : (graph m -> string) * (string -> graph m -> graph m)
@@ -105,25 +115,46 @@
 
 :== change_event = { value : string; checked : bool }
 
+:== wheel_event = { step : i32 }
+
+:== edge_event = { side : i32 }
+
+:= named_keys () : list (string * key_name) =
+    [
+        "Enter", Enter
+        "Escape", Escape
+        "Tab", Tab
+        "Backspace", Backspace
+        "ArrowUp", ArrowUp
+        "ArrowDown", ArrowDown
+        "ArrowLeft", ArrowLeft
+        "ArrowRight", ArrowRight
+    ]
+
 := key_name_of (k : string) : key_name =
-    ? k = "Enter" ?> Enter
-    |? k = "Escape" ?> Escape
-    |? k = "Tab" ?> Tab
-    |? k = "Backspace" ?> Backspace
-    |? k = "ArrowUp" ?> ArrowUp
-    |? k = "ArrowDown" ?> ArrowDown
-    |? k = "ArrowLeft" ?> ArrowLeft
-    |? k = "ArrowRight" ?> ArrowRight
-    |: Printable k
+    named_keys ()
+    |> listm::fold (\ (found : key_name) ((n, v) : string * key_name) => ? n = k ?> v |: found) (Printable k)
 
 := flag_at (i : i32) (wire : string) : bool = sm'::substring i 1i32 wire = "1"
 
-:= after_flags (n : i32) (wire : string) : string = sm'::substring (n +. 1i32) ((sm'::length wire : i32) -. n -. 1i32) wire
+:= after_flags (n : i32) (wire : string) : string =
+    sm'::substring (n +. 1i32) ((sm'::length wire : i32) -. n -. 1i32) wire
 
 := key_event_of (wire : string) : key_event =
-    { key = key_name_of (after_flags 3i32 wire); shift = flag_at 0i32 wire; ctrl = flag_at 1i32 wire; alt = flag_at 2i32 wire }
+    {
+        key = key_name_of (after_flags 3i32 wire)
+        shift = flag_at 0i32 wire
+        ctrl = flag_at 1i32 wire
+        alt = flag_at 2i32 wire
+    }
 
 := change_event_of (wire : string) : change_event = { value = after_flags 1i32 wire; checked = flag_at 0i32 wire }
+
+:= wheel_event_of (wire : string) : wheel_event =
+    ? wire = "-1" ?> { step = 0i32 -. 1i32 } |: { step = ? wire = "1" ?> 1i32 |: 0i32 }
+
+:= edge_event_of (wire : string) : edge_event =
+    ? wire = "-1" ?> { side = 0i32 -. 1i32 } |: { side = ? wire = "1" ?> 1i32 |: 0i32 }
 
 :| directive m e =
     | ShownWhen :: \* m e. (graph m -> bool) -> directive m e
@@ -131,12 +162,69 @@
     | DisabledWhen :: \* m. (graph m -> bool) -> directive m button
     | SelectedWhen :: \* m. (graph m -> bool) -> directive m choice
 
-:= directive_pairs \* m e. (g : graph m) (d : directive m e) : list (string * string) =
+:= flag_pair (on : bool) (name : string) (value : string) : list (string * string) = ? on ?> [ (name, value) ] |: []
+
+:| live m =
+    | LiveShown : graph m -> bool
+    | LiveClass : string * (graph m -> bool)
+    | LiveDisabled : graph m -> bool
+    | LiveSelected : graph m -> bool
+
+:= live_of \* m e. (d : directive m e) : live m =
     ?= d ?|
-    | ShownWhen shown => ? shown g ?> [] |: [ ("hidden", "") ]
-    | ClassWhen (name, on) => ? on g ?> [ ("class", name) ] |: []
-    | DisabledWhen off => ? off g ?> [ ("disabled", "") ] |: []
-    | SelectedWhen picked => ? picked g ?> [ ("selected", "") ] |: []
+    | ShownWhen shown => LiveShown shown
+    | ClassWhen (name, on) => LiveClass (name, on)
+    | DisabledWhen off => LiveDisabled off
+    | SelectedWhen picked => LiveSelected picked
+
+:= live_flag \* m. (g : graph m) (d : live m) : bool * string * string =
+    ?= d ?|
+    | LiveShown shown => shown g = !-, "hidden", ""
+    | LiveClass (name, on) => on g, "class", name
+    | LiveDisabled off => off g, "disabled", ""
+    | LiveSelected picked => picked g, "selected", ""
+
+:= live_pairs \* m. (g : graph m) (d : live m) : list (string * string) =
+    := on, name, value = live_flag g d
+    flag_pair on name value
+
+:= directive_pairs \* m e. (g : graph m) (d : directive m e) : list (string * string) = live_pairs g (live_of d)
+
+:| tag_id =
+    | SpanId
+    | LinkId
+    | ParaId
+    | DivId
+    | TableId
+    | TheadId
+    | TbodyId
+    | TrId
+    | TdId
+    | ThId
+    | PreId
+    | ButtonId
+    | LabelId
+    | SelectId
+    | OptionId
+    | NavId
+    | SvgId
+    | PathId
+    | SvgTextId
+
+:| ^ node m =
+    | LeafNode : leaf m
+    | ElementNode : tag_id * list (string * string) * list (live m) * list (node m)
+    | FragmentNode : list (node m)
+    | ClickNode : handler m * node m
+    | ChangeNode : (change_event -> graph m -> graph m) * node m
+    | KeyNode : (key_event -> graph m -> graph m) * node m
+    | WheelNode : (wheel_event -> graph m -> graph m) * node m
+    | EdgeNode : (edge_event -> graph m -> graph m) * node m
+    | InputNode : input_view m
+    | EachNode : graph m -> list (string * (() -> node m))
+    | StreamNode : (graph m -> list (string * (() -> node m))) * list i32 * i32
+
+:! dview m k = node m
 
 :| ^ view m k =
     | Leaf :: \* m. leaf m -> view m phrasing
@@ -144,73 +232,121 @@
     | Clickable :: \* m k. handler m * view m k -> view m k
     | Changed :: \* m k. (change_event -> graph m -> graph m) * view m k -> view m k
     | KeyUp :: \* m k. (key_event -> graph m -> graph m) * view m k -> view m k
+    | Wheel :: \* m k. (wheel_event -> graph m -> graph m) * view m k -> view m k
+    | Edge :: \* m k. (edge_event -> graph m -> graph m) * view m k -> view m k
     | Input :: \* m. input_view m -> view m phrasing
-    | Each :: \* m k. (\? r. (graph m -> list r) * (r -> string) * (r -> view m k)) -> view m k
+    | Erased :: \* m k. node m -> view m k
     | Static :: \* m k. view m k -> view m k
     | Directed :: \* m k. (\? e c. element e k c * list (attr e) * list (directive m e) * list (view m c)) -> view m k
 
-:= basic_name \* e k c. (t : basic_tag e k c) : string =
+:= basic_id \* e k c. (t : basic_tag e k c) : tag_id =
     ?= t ?|
-    | SpanTag => "span"
-    | LinkTag => "a"
-    | ParaTag => "p"
-    | DivTag => "div"
+    | SpanTag => SpanId
+    | LinkTag => LinkId
+    | ParaTag => ParaId
+    | DivTag => DivId
 
-:= table_name \* e k c. (t : table_tag e k c) : string =
+:= table_id \* e k c. (t : table_tag e k c) : tag_id =
     ?= t ?|
-    | TableTag => "table"
-    | TheadTag => "thead"
-    | TbodyTag => "tbody"
-    | TrTag => "tr"
+    | TableTag => TableId
+    | TheadTag => TheadId
+    | TbodyTag => TbodyId
+    | TrTag => TrId
 
-:= extra_name \* e k c. (t : extra_tag e k c) : string =
+:= extra_id \* e k c. (t : extra_tag e k c) : tag_id =
     ?= t ?|
-    | TdTag => "td"
-    | ThTag => "th"
-    | PreTag => "pre"
-    | ButtonTag => "button"
+    | TdTag => TdId
+    | ThTag => ThId
+    | PreTag => PreId
+    | ButtonTag => ButtonId
 
-:= control_name \* e k c. (t : control_tag e k c) : string =
+:= control_id \* e k c. (t : control_tag e k c) : tag_id =
     ?= t ?|
-    | LabelTag => "label"
-    | SelectTag => "select"
-    | OptionTag => "option"
-    | NavTag => "nav"
+    | LabelTag => LabelId
+    | SelectTag => SelectId
+    | OptionTag => OptionId
+    | NavTag => NavId
 
-:= graphic_name \* e k c. (t : graphic_tag e k c) : string =
+:= graphic_id \* e k c. (t : graphic_tag e k c) : tag_id =
     ?= t ?|
-    | SvgTag => "svg"
-    | PathTag => "path"
+    | SvgTag => SvgId
+    | PathTag => PathId
+    | SvgTextTag => SvgTextId
 
-:= tag_name \* e k c. (t : element e k c) : string =
+:= tag_id_of \* e k c. (t : element e k c) : tag_id =
     ?= t ?|
-    | Basic b => basic_name b
-    | Tabular b => table_name b
-    | Extra b => extra_name b
-    | More (Control b) => control_name b
-    | More (Graphic b) => graphic_name b
+    | Basic b => basic_id b
+    | Tabular b => table_id b
+    | Extra b => extra_id b
+    | More (Control b) => control_id b
+    | More (Graphic b) => graphic_id b
+
+:= tag_id_name (t : tag_id) : string =
+    ?= t ?|
+    | SpanId => "span"
+    | LinkId => "a"
+    | ParaId => "p"
+    | DivId => "div"
+    | TableId => "table"
+    | TheadId => "thead"
+    | TbodyId => "tbody"
+    | TrId => "tr"
+    | TdId => "td"
+    | ThId => "th"
+    | PreId => "pre"
+    | ButtonId => "button"
+    | LabelId => "label"
+    | SelectId => "select"
+    | OptionId => "option"
+    | NavId => "nav"
+    | SvgId => "svg"
+    | PathId => "path"
+    | SvgTextId => "text"
+
+:= tag_name \* e k c. (t : element e k c) : string = tag_id_name (tag_id_of t)
 
 := attr_pair \* e. (a : attr e) : string * string =
     ?= a ?|
     | Class name => "class", name
+    | Title hint => "title", hint
     | Href url => "href", url
     | ViewBox box => "viewBox", box
     | D path => "d", path
+    | Fill colour => "fill", colour
+    | X v => "x", v
+    | Y v => "y", v
+    | Anchor v => "text-anchor", v
 
 := text_markup (s : string) : markup::markup = ? s = "" ?> markup::trusted "<!---->" |: markup::escape s
 
 := leaf_markup \* m. (g : graph m) (l : leaf m) : markup::markup =
     ?= l ?|
     | Text text => text_markup text
-    | Bound read => text_markup (read g)
+    | Bound (_, read) => text_markup (read g)
+
+:= class_values (pairs : list (string * string)) : list string =
+    pairs
+    |> listm'::filter (\ ((n, _) : string * string) => n = "class")
+    |> listm::map \ ((_, v) : string * string) => v
+
+:= other_pairs (pairs : list (string * string)) : list (string * string) =
+    pairs |> listm'::filter \ ((n, _) : string * string) => n <> "class"
 
 := merged_classes (pairs : list (string * string)) : list (string * string) =
-    := classes = pairs |> listm'::filter (\ ((n, _) : string * string) => n = "class") |> listm::map (\ ((_, v) : string * string) => v)
-    := rest = pairs |> listm'::filter (\ ((n, _) : string * string) => n <> "class")
+    := classes = class_values pairs
+    := rest = other_pairs pairs
     ? classes = [] ?> rest |: ("class", sm'::concat_list " " classes) :: rest
 
 := directed_pairs \* m e. (g : graph m) (attrs : list (attr e)) (ds : list (directive m e)) : list (string * string) =
     merged_classes (listm::append (listm::map attr_pair attrs) (ds |> listm::map (directive_pairs g) |> listm::concat))
+
+:= live_attr_pairs \* m.
+    (g : graph m) (pairs : list (string * string)) (lives : list (live m))
+    : list (string * string)
+    =
+    ?= lives ?|
+    | [] => pairs
+    | _ => merged_classes (listm::append pairs (lives |> listm::map (live_pairs g) |> listm::concat))
 
 := open_tag \* e k c. (t : element e k c) (attrs : list (attr e)) (inner : markup::markup) : markup::markup =
     markup::element (tag_name t) (listm::map attr_pair attrs) inner
@@ -218,42 +354,109 @@
 := input_markup \* m. (g : graph m) ((InputOf (read, _)) : input_view m) : markup::markup =
     markup::trusted ("<input" ++# markup::attributes [ ("value", read g) ] ++# ">")
 
+:~ ^ render_node \* m. (g : graph m) (n : node m) : markup::markup =
+    ?= n ?|
+    | LeafNode l => leaf_markup g l
+    | ElementNode (t, pairs, lives, items) =>
+        markup::element (tag_id_name t) (live_attr_pairs g pairs lives) (render_nodes g items)
+    | FragmentNode items => render_nodes g items
+    | ClickNode (_, inner) => render_node g inner
+    | ChangeNode (_, inner) => render_node g inner
+    | KeyNode (_, inner) => render_node g inner
+    | WheelNode (_, inner) => render_node g inner
+    | EdgeNode (_, inner) => render_node g inner
+    | InputNode i => input_markup g i
+    | EachNode rows =>
+        markup::concat (
+            listm::map (\ ((key, row) : string * (() -> node m)) => render_keyed_node g key (row ())) (rows g)
+        )
+    | StreamNode (rows, _, _) =>
+        markup::concat (
+            listm::map (\ ((key, row) : string * (() -> node m)) => render_keyed_node g key (row ())) (rows g)
+        )
+
+:& :~ render_nodes \* m. (g : graph m) (items : list (node m)) : markup::markup =
+    markup::concat (listm::map (\ x => render_node g x) items)
+
+:& :~ render_keyed_node \* m. (g : graph m) (key : string) (n : node m) : markup::markup =
+    ?= n ?|
+    | ElementNode (t, pairs, lives, items) =>
+        markup::element
+            (tag_id_name t)
+            (listm::append (live_attr_pairs g pairs lives) [ (key_attr (), key) ])
+            (render_nodes g items)
+    | ClickNode (_, inner) => render_keyed_node g key inner
+    | ChangeNode (_, inner) => render_keyed_node g key inner
+    | KeyNode (_, inner) => render_keyed_node g key inner
+    | WheelNode (_, inner) => render_keyed_node g key inner
+    | EdgeNode (_, inner) => render_keyed_node g key inner
+    | _ => render_node g n
+
 := ^ render \* m k. (g : graph m) (v : view m k) : markup::markup =
     ?= v ?|
     | Leaf l => leaf_markup g l
     | Element p =>
         := \? e c. t, attrs, items = p
-        open_tag t attrs (markup::concat (listm::map (render g) items))
+        open_tag t attrs (children g items)
     | _ => render_more g v
+
+:& := children \* m c. (g : graph m) (items : list (view m c)) : markup::markup =
+    markup::concat (listm::map (render g) items)
+
+:& := directed_markup \* m e k c.
+    (g : graph m) (t : element e k c) (attrs : list (attr e)) (ds : list (directive m e)) (items : list (view m c))
+    : markup::markup
+    =
+    markup::element (tag_name t) (directed_pairs g attrs ds) (children g items)
+
 
 :& := render_more \* m k. (g : graph m) (v : view m k) : markup::markup =
     ?= v ?|
     | Clickable (_, inner) => render g inner
     | Changed (_, inner) => render g inner
     | KeyUp (_, inner) => render g inner
+    | Wheel (_, inner) => render g inner
+    | Edge (_, inner) => render g inner
     | Input i => input_markup g i
     | Static inner => render g inner
+    | _ => render_packed g v
+
+:& := render_packed \* m k. (g : graph m) (v : view m k) : markup::markup =
+    ?= v ?|
     | Directed p =>
         := \? e c. t, attrs, ds, items = p
-        markup::element (tag_name t) (directed_pairs g attrs ds) (markup::concat (listm::map (render g) items))
-    | Each q =>
-        := \? r. read, key, row = q
-        markup::concat (listm::map (\ x => render_keyed g (key x) (row x)) (read g))
+        directed_markup g t attrs ds items
+    | Erased n => render_node g n
     | _ => markup::trusted ""
+
+:& := keyed_markup \* m e k c.
+    (g : graph m) (key : string) (t : element e k c) (pairs : list (string * string)) (items : list (view m c))
+    : markup::markup
+    =
+    markup::element (tag_name t) (listm::append pairs [ (key_attr (), key) ]) (children g items)
 
 :& := render_keyed \* m k. (g : graph m) (key : string) (v : view m k) : markup::markup =
     ?= v ?|
     | Element p =>
         := \? e c. t, attrs, items = p
-        markup::element (tag_name t) (listm::append (listm::map attr_pair attrs) [("data-key", key)]) (markup::concat (listm::map (render g) items))
+        keyed_markup g key t (listm::map attr_pair attrs) items
+    | _ => render_keyed_directed g key v
+
+:& := render_keyed_directed \* m k. (g : graph m) (key : string) (v : view m k) : markup::markup =
+    ?= v ?|
+    | Directed p =>
+        := \? e c. t, attrs, ds, items = p
+        keyed_markup g key t (directed_pairs g attrs ds) items
+    | _ => render_keyed_inner g key v
+
+:& := render_keyed_inner \* m k. (g : graph m) (key : string) (v : view m k) : markup::markup =
+    ?= v ?|
     | Clickable (_, inner) => render_keyed g key inner
     | Changed (_, inner) => render_keyed g key inner
     | KeyUp (_, inner) => render_keyed g key inner
+    | Wheel (_, inner) => render_keyed g key inner
+    | Edge (_, inner) => render_keyed g key inner
     | Static inner => render_keyed g key inner
-    | Directed p =>
-        := \? e c. t, attrs, ds, items = p
-        := pairs = listm::append (directed_pairs g attrs ds) [("data-key", key)]
-        markup::element (tag_name t) pairs (markup::concat (listm::map (render g) items))
     | _ => render g v
 
 := rendered_text \* m k. (g : graph m) (v : view m k) : string = render g v |> markup::markup_text
@@ -267,38 +470,96 @@
     | Static inner => is_static_view inner
     | _ => !-
 
-:= el \* m e k c. (t : element e k c) (attrs : list (attr e)) (items : list (view m c)) : view m k = Element (\? (t, attrs, items))
+:= ^ erase_node \* m k. (v : view m k) : node m =
+    ?= v ?|
+    | Leaf l => LeafNode l
+    | Element p =>
+        := \? e c. t, attrs, items = p
+        ElementNode (tag_id_of t, listm::map attr_pair attrs, [], erase_items items)
+    | _ => erase_more v
 
-:= el_with \* m e k c. (t : element e k c) (attrs : list (attr e)) (ds : list (directive m e)) (items : list (view m c)) : view m k =
+:& := erase_more \* m k. (v : view m k) : node m =
+    ?= v ?|
+    | Clickable (f, inner) => ClickNode (f, erase_node inner)
+    | Changed (f, inner) => ChangeNode (f, erase_node inner)
+    | KeyUp (f, inner) => KeyNode (f, erase_node inner)
+    | Wheel (f, inner) => WheelNode (f, erase_node inner)
+    | Edge (f, inner) => EdgeNode (f, erase_node inner)
+    | Input i => InputNode i
+    | Static inner => erase_node inner
+    | _ => erase_directed v
+
+:& := erase_directed \* m k. (v : view m k) : node m =
+    ?= v ?|
+    | Directed p =>
+        := \? e c. t, attrs, ds, items = p
+        ElementNode (tag_id_of t, merged_classes (listm::map attr_pair attrs), listm::map live_of ds, erase_items items)
+    | Erased n => n
+    | _ => FragmentNode []
+
+:& := erase_items \* m c. (items : list (view m c)) : list (node m) = listm::map erase_node items
+
+:= erase \* m k. (v : view m k) : dview m k = dview (erase_node v)
+
+:= dyn_children \* m c. (xs : list (dview m c)) : view m c =
+    Erased (FragmentNode (listm::map (\ ((dview n) : dview m c) => n) xs))
+
+:= el \* m e k c. (t : element e k c) (attrs : list (attr e)) (items : list (view m c)) : view m k =
+    Element (\? (t, attrs, items))
+
+:= el_with \* m e k c.
+    (t : element e k c) (attrs : list (attr e)) (ds : list (directive m e)) (items : list (view m c))
+    : view m k
+    =
     Directed (\? (t, attrs, ds, items))
 
 := tpl \* m k. (inner : view m k) : view m k = Static inner
 
 := on_click \* m k. (handler : graph m -> graph m) (inner : view m k) : view m k = Clickable (handler, inner)
 
-:= on_change \* m k. (handler : change_event -> graph m -> graph m) (inner : view m k) : view m k = Changed (handler, inner)
+:= on_change \* m k. (handler : change_event -> graph m -> graph m) (inner : view m k) : view m k =
+    Changed (handler, inner)
 
 := on_keyup \* m k. (handler : key_event -> graph m -> graph m) (inner : view m k) : view m k = KeyUp (handler, inner)
 
+:= on_wheel \* m k. (handler : wheel_event -> graph m -> graph m) (inner : view m k) : view m k = Wheel (handler, inner)
+
+:= on_edge \* m k. (handler : edge_event -> graph m -> graph m) (inner : view m k) : view m k = Edge (handler, inner)
+
 := input_of \* m. (s : signal m string) : view m phrasing = Input (InputOf ((\g => get g s), (\v g => set g s v)))
 
-:= each \* m k r. (s : signal m (list r)) (key : r -> string) (row : r -> view m k) : view m k = Each (\? ((\g => get g s), key, row))
+:= each_by \* m k r. (read : graph m -> list r) (key : r -> string) (row : r -> view m k) : view m k =
+    Erased (EachNode (\ g => read g |> listm::map (\ x => key x, (\ () => erase_node (row x)))))
 
-:= each_by \* m k r. (read : graph m -> list r) (key : r -> string) (row : r -> view m k) : view m k = Each (\? (read, key, row))
+:= each \* m k r. (s : signal m (list r)) (key : r -> string) (row : r -> view m k) : view m k =
+    each_by (\ g => get g s) key row
+
+:= stream_of \* m k r. (s : signal m (list r)) (key : r -> string) (row : r -> view m k) (limit : i32) : view m k =
+    := rows = \ g => get g s |> listm::map (\ x => key x, (\ () => erase_node (row x)))
+    Erased (StreamNode (rows, ids_of s, limit))
 
 := text \* m. (s : string) : view m phrasing = Leaf (Text s)
 
-:= bound \* m t. (s : signal m t) (show : t -> string) : view m phrasing = Leaf (Bound (\g => show (get g s)))
+:= bound \* m t. ((signal s) : signal m t) (show : t -> string) : view m phrasing =
+    Leaf (Bound (s::id :: s::lineage, \g => show (get g (signal s))))
 
-:= label_span () : view probe_model phrasing = el (Basic SpanTag) [Class "label"] [text "label "; bound (label_signal ()) id]
+:= label_span () : view probe_model phrasing =
+    el (Basic SpanTag) [ Class "label" ] [ text "label "; bound (label_signal ()) id ]
 
-:= docs_link () : view probe_model phrasing = el (Basic LinkTag) [Href "/docs?a=1&b=2"] [text "docs"]
+:= docs_link () : view probe_model phrasing = el (Basic LinkTag) [ Href "/docs?a=1&b=2" ] [ text "docs" ]
 
 := counter_view () : view probe_model flow =
-    el (Basic DivTag) [Class "app"] [el (Basic ParaTag) [] [text "a < b: "; bound (a_signal ()) sm'::show]; el (Basic ParaTag) [] [label_span (); docs_link ()]]
+    el (Basic DivTag) [ Class "app" ] [
+        el (Basic ParaTag) [] [ text "a < b: "; bound (a_signal ()) sm'::show ]
+        el (Basic ParaTag) [] [ label_span (); docs_link () ]
+    ]
 
 := expected_html (a : string) (label : string) : string =
-    "<div class=\"app\"><p>a &lt; b: " ++# a ++# "</p><p><span class=\"label\">label " ++# (? label = "" ?> "<!---->" |: label) ++# "</span><a href=\"/docs?a=1&amp;b=2\">docs</a></p></div>"
+    "<div class=\"app\"><p>a &lt; b: "
+    ++# a
+    ++# "</p><p><span class=\"label\">label "
+    ++# (? label = "" ?> "<!---->" |: label)
+    ++# "</span><a href=\"/docs?a=1&amp;b=2\">docs</a></p></div>"
 
 ///> rust
 :# a_view_renders_escaped_html_with_attributes_and_signal_values =
@@ -309,158 +570,237 @@
     := g = set (set (probe_graph ()) (a_signal ()) 7i32) (label_signal ()) "x"
     rendered_text g (counter_view ()) |> _assert_eq (expected_html "7" "x")
 
-:= cell \* m. (s : string) : view m cell_part = el (Extra TdTag) [] [text s]
+:= cell \* m. (s : string) : view m cell_part = el (Extra TdTag) [] [ text s ]
 
-:= heading \* m. (s : string) : view m cell_part = el (Extra ThTag) [] [text s]
+:= heading \* m. (s : string) : view m cell_part = el (Extra ThTag) [] [ text s ]
 
 := ledger_table () : view probe_model flow =
-    el (Tabular TableTag) [Class "ledger"] [el (Tabular TbodyTag) [] [el (Tabular TrTag) [] [heading "a"; cell "<1>"]]]
+    el (Tabular TableTag) [ Class "ledger" ] [
+        el (Tabular TbodyTag) [] [ el (Tabular TrTag) [] [ heading "a"; cell "<1>" ] ]
+    ]
 
 ///> rust
 :# a_typed_table_renders_its_rows_and_escaped_cells =
-    rendered_text (probe_graph ()) (ledger_table ()) |> _assert_eq "<table class=\"ledger\"><tbody><tr><th>a</th><td>&lt;1&gt;</td></tr></tbody></table>"
+    rendered_text (probe_graph ()) (ledger_table ())
+    |> _assert_eq "<table class=\"ledger\"><tbody><tr><th>a</th><td>&lt;1&gt;</td></tr></tbody></table>"
 
-:= chooser () : view probe_model phrasing = el (control SelectTag) [] [el (control OptionTag) [] [text "a"]]
+:= chooser () : view probe_model phrasing = el (control SelectTag) [] [ el (control OptionTag) [] [ text "a" ] ]
 
-:= icon () : view probe_model phrasing = el (graphic SvgTag) [ViewBox "0 0 2 2"] [el (graphic PathTag) [D "M0 0L2 2"] []]
+:= icon () : view probe_model phrasing =
+    el (graphic SvgTag) [ ViewBox "0 0 2 2" ] [ el (graphic PathTag) [ D "M0 0L2 2" ] [] ]
 
-:= picker () : view probe_model flow = el (control NavTag) [] [el (Basic ParaTag) [] [el (control LabelTag) [] [text "pick"]; chooser (); icon ()]]
+:= picker () : view probe_model flow =
+    el (control NavTag) [] [ el (Basic ParaTag) [] [ el (control LabelTag) [] [ text "pick" ]; chooser (); icon () ] ]
 
 ///> rust
 :# controls_and_inline_svg_render_with_typed_children =
     rendered_text (probe_graph ()) (picker ())
-    |> _assert_eq "<nav><p><label>pick</label><select><option>a</option></select><svg viewBox=\"0 0 2 2\"><path d=\"M0 0L2 2\"></path></svg></p></nav>"
+    |> _assert_eq (
+        "<nav><p><label>pick</label><select><option>a</option></select><svg viewBox=\"0 0 2 2\"><path d=\"M0 "
+        ^^ "0L2 2\"></path></svg></p></nav>"
+    )
 
 :== rows_model = { items : list string }
 
 := items_signal () : signal rows_model (list string) =
-    signal { id = 0i32; read = \(x : rows_model) => x::items; write = \(x : rows_model) (v : list string) => { x ?| items = v } }
+    signal_of 0i32 (\(x : rows_model) => x::items) (\(x : rows_model) (v : list string) => { x ?| items = v })
 
 := rows_graph (items : list string) : graph rows_model = empty { items = items }
 
-:= ledger_rows () : view rows_model flow = el (Tabular TableTag) [] [el (Tabular TbodyTag) [] [each (items_signal ()) id (\(s : string) => el (Tabular TrTag) [] [cell s])]]
+:= ledger_rows () : view rows_model flow =
+    el (Tabular TableTag) [] [
+        el (Tabular TbodyTag) [] [ each (items_signal ()) id (\(s : string) => el (Tabular TrTag) [] [ cell s ]) ]
+    ]
 
 ///> rust
 :# a_keyed_list_renders_one_row_per_item_of_its_signal =
-    rendered_text (rows_graph ["a"; "<b>"]) (ledger_rows ())
-    |> _assert_eq "<table><tbody><tr data-key=\"a\"><td>a</td></tr><tr data-key=\"&lt;b&gt;\"><td>&lt;b&gt;</td></tr></tbody></table>"
+    rendered_text (rows_graph [ "a"; "<b>" ]) (ledger_rows ())
+    |> _assert_eq (
+        "<table><tbody><tr data-key=\"a\"><td>a</td></tr><tr "
+        ^^ "data-key=\"&lt;b&gt;\"><td>&lt;b&gt;</td></tr></tbody></table>"
+    )
 
 := classed_rows () : view rows_model flow =
-    el (Basic DivTag) [] [each (items_signal ()) id (\(s : string) => on_click (\ g => g) (el (Basic ParaTag) [Class "row"] [text s]))]
+    el (Basic DivTag) [] [
+        each (items_signal ()) id \(s : string) => on_click (\ g => g) (el (Basic ParaTag) [ Class "row" ] [ text s ])
+    ]
 
 ///> rust
 :# a_keyed_row_keeps_its_attributes_and_writes_its_key_through_a_handler =
-    := ~items = ["x"; "y"]
-    rendered_text (rows_graph items) (classed_rows ()) |> _assert_eq "<div><p class=\"row\" data-key=\"x\">x</p><p class=\"row\" data-key=\"y\">y</p></div>"
+    := ~items = [ "x"; "y" ]
+    rendered_text (rows_graph items) (classed_rows ())
+    |> _assert_eq "<div><p class=\"row\" data-key=\"x\">x</p><p class=\"row\" data-key=\"y\">y</p></div>"
 
-:= dot \* m. () : view m phrasing = tpl (el (Basic SpanTag) [Class "sep"] [text "·"])
+:= runtime_row (items : list string) : view rows_model row_part =
+    el (Tabular TrTag) [] [ heading "n"; dyn_children (items |> listm::map (\ (s : string) => erase (cell s))) ]
 
-:= dotted () : view probe_model flow = el (Basic ParaTag) [] [text "a"; dot (); bound (label_signal ()) id; dot (); text "b"]
+///> rust
+///> typescript
+:# a_row_built_from_runtime_data_renders_its_cells =
+    := ~items = [ "a"; "<b>" ]
+    rendered_text (rows_graph []) (runtime_row items) |> _assert_eq "<tr><th>n</th><td>a</td><td>&lt;b&gt;</td></tr>"
+
+:= dot \* m. () : view m phrasing = tpl (el (Basic SpanTag) [ Class "sep" ] [ text "·" ])
+
+:= dotted () : view probe_model flow =
+    el (Basic ParaTag) [] [ text "a"; dot (); bound (label_signal ()) id; dot (); text "b" ]
+
+:= dotted_html () : string = "<p>a<span class=\"sep\">·</span><!----><span class=\"sep\">·</span>b</p>"
+
+:= undotted () : view probe_model flow =
+    el (Basic ParaTag) [] [
+        text "a"
+        el (Basic SpanTag) [ Class "sep" ] [ text "·" ]
+        bound (label_signal ()) id
+        el (Basic SpanTag) [ Class "sep" ] [ text "·" ]
+        text "b"
+    ]
 
 ///> rust
 ///> typescript
 :# a_template_renders_the_same_markup_as_its_inner_view =
-    := plain : view probe_model flow =
-        el (Basic ParaTag) [] [text "a"; el (Basic SpanTag) [Class "sep"] [text "·"]; bound (label_signal ()) id; el (Basic SpanTag) [Class "sep"] [text "·"]; text "b"]
-    (rendered_text (probe_graph ()) (dotted ()), rendered_text (probe_graph ()) (dotted ()) = rendered_text (probe_graph ()) plain)
-    |> _assert_eq ("<p>a<span class=\"sep\">·</span><!----><span class=\"sep\">·</span>b</p>", !+)
+    := g = probe_graph ()
+    (rendered_text g (dotted ()), rendered_text g (dotted ()) = rendered_text g (undotted ()))
+    |> _assert_eq (dotted_html (), !+)
 
 ///> rust
 ///> typescript
-:# only_text_and_elements_of_text_are_static =
-    (
-        is_static_view (dot () : view probe_model phrasing),
-        is_static_view (picker ()),
-        is_static_view (label_span ()),
-        is_static_view (input_of (label_signal ())),
-        is_static_view (ledger_rows ()),
-        is_static_view (on_click (\ h => h) (text "x") : view probe_model phrasing),
-        is_static_view (on_change (\ _ h => h) (text "x") : view probe_model phrasing),
-        is_static_view (on_keyup (\ _ h => h) (text "x") : view probe_model phrasing),
-        is_static_view (tpl (label_span ()))
-    )
-    |> _assert_eq (!+, !+, !-, !-, !-, !-, !-, !-, !-)
+:# text_and_elements_of_text_are_static =
+    (is_static_view (dot () : view probe_model phrasing), is_static_view (picker ())) |> _assert_eq (!+, !+)
+
+///> rust
+///> typescript
+:# bound_text_and_inputs_are_not_static =
+    (is_static_view (label_span ()), is_static_view (input_of (label_signal ()))) |> _assert_eq (!-, !-)
+
+///> rust
+///> typescript
+:# keyed_lists_and_templates_are_not_static =
+    (is_static_view (ledger_rows ()), is_static_view (tpl (label_span ()))) |> _assert_eq (!-, !-)
+
+:= x_text () : view probe_model phrasing = text "x"
+
+///> rust
+///> typescript
+:# a_view_with_a_handler_is_not_static =
+    (is_static_view (on_click (\ h => h) (x_text ())), is_static_view (on_change (\ _ h => h) (x_text ())),
+        is_static_view (on_keyup (\ _ h => h) (x_text ())))
+    |> _assert_eq (!-, !-, !-)
 
 ///> rust
 :# a_flow_element_inside_phrasing_content_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = el (Basic SpanTag) [] [el (Basic DivTag) [] []]
+    := v : view probe_model phrasing = el (Basic SpanTag) [] [ el (Basic DivTag) [] [] ]
     v |> ignore
 
 ///> rust
 :# an_href_on_an_element_that_is_not_an_anchor_does_not_compile fails "Unification failure" =
-    := v : view probe_model flow = el (Basic DivTag) [Href "x.html"] []
+    := v : view probe_model flow = el (Basic DivTag) [ Href "x.html" ] []
     v |> ignore
 
 ///> rust
 :# an_href_on_an_svg_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = el (graphic SvgTag) [Href "x.html"] []
+    := v : view probe_model phrasing = el (graphic SvgTag) [ Href "x.html" ] []
     v |> ignore
 
 ///> rust
 :# a_viewbox_on_an_element_that_is_not_a_canvas_does_not_compile fails "Unification failure" =
-    := v : view probe_model flow = el (Basic DivTag) [ViewBox "0 0 1 1"] []
+    := v : view probe_model flow = el (Basic DivTag) [ ViewBox "0 0 1 1" ] []
     v |> ignore
 
 ///> rust
 :# a_viewbox_on_a_path_does_not_compile fails "Unification failure" =
-    := v : view probe_model svg_part = el (graphic PathTag) [ViewBox "0 0 1 1"] []
+    := v : view probe_model svg_part = el (graphic PathTag) [ ViewBox "0 0 1 1" ] []
     v |> ignore
 
 ///> rust
 :# a_path_d_on_an_element_that_is_not_a_shape_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = el (graphic SvgTag) [D "M0 0"] []
+    := v : view probe_model phrasing = el (graphic SvgTag) [ D "M0 0" ] []
     v |> ignore
 
 ///> rust
 :# a_path_d_on_an_anchor_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = el (Basic LinkTag) [D "M0 0"] []
+    := v : view probe_model phrasing = el (Basic LinkTag) [ D "M0 0" ] []
     v |> ignore
 
 ///> rust
 :# a_paragraph_holds_phrasing_but_not_another_paragraph fails "Unification failure" =
-    := v : view probe_model flow = el (Basic ParaTag) [] [el (Basic ParaTag) [] []]
+    := v : view probe_model flow = el (Basic ParaTag) [] [ el (Basic ParaTag) [] [] ]
     v |> ignore
 
 ///> rust
 ///> typescript
-:# key_and_change_wires_decode_to_typed_events =
-    (key_event_of "000:Enter", key_event_of "010:ArrowUp", (key_event_of "100:x")::key, change_event_of "1:on", change_event_of "0:")
-    |> _assert_eq ({ key = Enter; shift = !-; ctrl = !-; alt = !- }, { key = ArrowUp; shift = !-; ctrl = !+; alt = !- }, Printable "x", { value = "on"; checked = !+ }, { value = ""; checked = !- })
+:# key_wires_decode_to_typed_key_events =
+    (key_event_of "000:Enter", key_event_of "010:ArrowUp")
+    |> _assert_eq ({ key = Enter; shift = !-; ctrl = !-; alt = !- }, { key = ArrowUp; shift = !-; ctrl = !+; alt = !- })
+
+///> rust
+///> typescript
+:# an_unnamed_key_decodes_as_printable =
+    (key_event_of "100:x")::key |> _assert_eq (Printable "x")
+
+///> rust
+///> typescript
+:# wheel_wires_decode_to_the_sign_of_delta_y_and_a_wheel_view_is_not_static =
+    ((wheel_event_of "-1")::step, (wheel_event_of "1")::step, (wheel_event_of "0")::step, is_static_view (on_wheel (\ _ h => h) (x_text ())))
+    |> _assert_eq (0i32 -. 1i32, 1i32, 0i32, !-)
+
+///> rust
+///> typescript
+:# edge_wires_decode_to_the_side_and_an_edge_view_is_not_static =
+    ((edge_event_of "-1")::side, (edge_event_of "1")::side, (edge_event_of "")::side, is_static_view (on_edge (\ _ h => h) (x_text ())))
+    |> _assert_eq (0i32 -. 1i32, 1i32, 0i32, !-)
+
+///> rust
+///> typescript
+:# change_wires_decode_to_typed_change_events =
+    (change_event_of "1:on", change_event_of "0:")
+    |> _assert_eq ({ value = "on"; checked = !+ }, { value = ""; checked = !- })
 
 ///> rust
 :# a_keyup_handler_that_takes_a_string_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = on_keyup (\ (k : string) (g : graph probe_model) => g) (input_of (label_signal ()))
+    := v : view probe_model phrasing =
+        on_keyup (\ (k : string) (g : graph probe_model) => g) (input_of (label_signal ()))
     v |> ignore
 
 := label_empty (g : graph probe_model) : bool = get g (label_signal ()) = ""
 
 := save_button () : view probe_model phrasing =
-    el_with (Extra ButtonTag) [Class "save"] [DisabledWhen label_empty; ClassWhen ("muted", label_empty)] [text "save"]
+    el_with (Extra ButtonTag) [ Class "save" ] [ DisabledWhen label_empty; ClassWhen ("muted", label_empty) ] [
+        text "save"
+    ]
 
 ///> rust
-:# directives_render_per_element_kind_and_follow_their_signal =
-    := g = probe_graph ()
-    := pick : view probe_model option_part = el_with (control OptionTag) [] [SelectedWhen label_empty] [text "a"]
-    := note : view probe_model flow = el_with (Basic ParaTag) [] [ShownWhen (\ h => not (label_empty h))] [text "n"]
-    (
-        rendered_text g (save_button ()),
-        rendered_text g pick,
-        rendered_text g note,
-        rendered_text (set g (label_signal ()) "x") (save_button ())
-    )
-    |> _assert_eq (
-        "<button class=\"save muted\" disabled=\"\">save</button>",
-        "<option selected=\"\">a</option>",
-        "<p hidden=\"\">n</p>",
-        "<button class=\"save\">save</button>"
-    )
+:# an_empty_label_disables_and_mutes_the_button =
+    rendered_text (probe_graph ()) (save_button ())
+    |> _assert_eq "<button class=\"save muted\" disabled=\"\">save</button>"
+
+///> rust
+:# a_set_label_enables_the_button =
+    rendered_text (set (probe_graph ()) (label_signal ()) "x") (save_button ())
+    |> _assert_eq "<button class=\"save\">save</button>"
+
+:= picked_option () : view probe_model option_part =
+    el_with (control OptionTag) [] [ SelectedWhen label_empty ] [ text "a" ]
+
+:= shown_note () : view probe_model flow =
+    el_with (Basic ParaTag) [] [ ShownWhen (\ h => not (label_empty h)) ] [ text "n" ]
+
+///> rust
+:# selected_and_shown_directives_render_per_element_kind =
+    (rendered_text (probe_graph ()) (picked_option ()), rendered_text (probe_graph ()) (shown_note ()))
+    |> _assert_eq ("<option selected=\"\">a</option>", "<p hidden=\"\">n</p>")
 
 ///> rust
 :# a_disabled_directive_on_a_paragraph_does_not_compile fails "Unification failure" =
-    := v : view probe_model flow = el_with (Basic ParaTag) [] [DisabledWhen label_empty] []
+    := v : view probe_model flow = el_with (Basic ParaTag) [] [ DisabledWhen label_empty ] []
     v |> ignore
 
 ///> rust
 :# a_selected_directive_on_a_button_does_not_compile fails "Unification failure" =
-    := v : view probe_model phrasing = el_with (Extra ButtonTag) [] [SelectedWhen label_empty] []
+    := v : view probe_model phrasing = el_with (Extra ButtonTag) [] [ SelectedWhen label_empty ] []
     v |> ignore
+
+///> rust
+:# a_title_renders_on_any_element =
+    := v : view probe_model phrasing = el (Extra ButtonTag) [ Class "b"; Title "explains it" ] [ text "x" ]
+    rendered_text (probe_graph ()) v |> sm'::contains "title=\"explains it\"" |> _assert_eq true

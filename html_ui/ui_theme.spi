@@ -1,0 +1,66 @@
+///- --package .
+:# ui_theme static =
+    :< testing
+
+:< sm'_operators
+
+:! color = string
+
+:== font = { family : string; size_pt : i32; line_px : i32 }
+
+:== theme = { background : color; text : color; bold : color; dim : color; code : color; prompt : color; font : font }
+
+:= cli () : theme =
+    {
+        background = color "0C0C0C"
+        text = color "CCCCCC"
+        bold = color "F2F2F2"
+        dim = color "838383"
+        code = color "B1B9F9"
+        prompt = color "373737"
+        font = { family = "'Cascadia Mono', 'Cascadia Code', Consolas, monospace"; size_pt = 7i32; line_px = 11i32 }
+    }
+
+:= color_text ((color c) : color) : string = "#" ++# c
+
+:= variable (name : string) (value : string) : string = sm'::concat_list "" [ "--"; name; ":"; value; ";" ]
+
+:= css_variables (t : theme) : string =
+    sm'::concat_list ""
+        [
+            ":root{"
+            variable "bg" (color_text t::background)
+            variable "fg" (color_text t::text)
+            variable "bold" (color_text t::bold)
+            variable "dim" (color_text t::dim)
+            variable "code" (color_text t::code)
+            variable "prompt" (color_text t::prompt)
+            variable "font" t::font::family
+            variable "size" (sm'::obj_to_string t::font::size_pt ++# "pt")
+            variable "line" (sm'::obj_to_string t::font::line_px ++# "px")
+            "}"
+        ]
+
+:= base_css (t : theme) : string =
+    css_variables t
+    ++# (
+        "body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:var(--size);line-heig"
+        ^^ "ht:var(--line)}"
+    )
+    ++# "b,strong{color:var(--bold)}code{color:var(--code)}.dim{color:var(--dim)}.prompt{background:var(--prompt)}"
+
+///> rust
+:# cli_theme_matches_the_measured_terminal =
+    css_variables (cli ())
+    |> _assert_eq (
+        ":root{--bg:#0C0C0C;--fg:#CCCCCC;--bold:#F2F2F2;--dim:#838383;--code:#B1B9F9;--prompt:#373737;--font:'Ca"
+        ^^ "scadia Mono', 'Cascadia Code', Consolas, monospace;--size:7pt;--line:11px;}"
+    )
+
+///> typescript
+:# cli_theme_matches_the_measured_terminal_on_typescript =
+    css_variables (cli ())
+    |> _assert_eq (
+        ":root{--bg:#0C0C0C;--fg:#CCCCCC;--bold:#F2F2F2;--dim:#838383;--code:#B1B9F9;--prompt:#373737;--font:'Ca"
+        ^^ "scadia Mono', 'Cascadia Code', Consolas, monospace;--size:7pt;--line:11px;}"
+    )

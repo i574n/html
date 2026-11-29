@@ -1,0 +1,171 @@
+///- --package .
+:# ui_server_fn static =
+    :< testing
+
+:< sm'_operators
+
+:! server_fn req resp =
+    {
+        path : string
+        encode_request : req -> string
+        decode_request : string -> option req
+        encode_response : resp -> string
+        decode_response : string -> option resp
+    }
+
+:= path_of \* req resp. ((server_fn f) : server_fn req resp) : string = f::path
+
+:= call_body \* req resp. ((server_fn f) : server_fn req resp) (r : req) : string = f::encode_request r
+
+:= read_reply \* req resp. ((server_fn f) : server_fn req resp) (body : string) : option resp = f::decode_response body
+
+:= handler \* req resp. ((server_fn f) : server_fn req resp) (run : req -> resp) (body : string) : option string =
+    ?= f::decode_request body ?| Some r => Some (f::encode_response (run r)) | None => None
+
+:= round_trip \* req resp. (f : server_fn req resp) (run : req -> resp) (r : req) : option resp =
+    ?= handler f run (call_body f r) ?| Some body => read_reply f body | None => None
+
+:~ ^ digits_value (cs : list char) (seen : bool) (acc : i32) : option i32 =
+    ?= cs ?|
+    | c :: rest ?& 48u32 <= sm'::char_code c && sm'::char_code c <= 57u32 =>
+        digits_value rest !+ (acc * 10i32 + conv (sm'::char_code c - 48u32))
+    | [] ?& seen => Some acc
+    | _ => None
+
+:= int_of_text (s : string) : option i32 = digits_value (sm'::to_char_list s) !- 0i32
+
+:= greet_fn () : server_fn i32 string =
+    server_fn {
+        path = "/api/greet"
+        encode_request = \ (n : i32) => sm'::obj_to_string n
+        decode_request = int_of_text
+        encode_response = id
+        decode_response = \ (s : string) => Some s
+    }
+
+:= greet (n : i32) : string = "hello " ++# sm'::obj_to_string n
+
+///> rust
+:# one_declaration_round_trips_a_typed_request_and_response =
+    (path_of (greet_fn ()), round_trip (greet_fn ()) greet 7i32) |> _assert_eq ("/api/greet", Some "hello 7")
+
+///> rust
+:# a_malformed_request_body_is_refused_by_the_handler =
+    (handler (greet_fn ()) greet "7x", handler (greet_fn ()) greet "") |> _assert_eq (None, None)
+
+:= request_of \* req resp. (f : server_fn req resp) (r : req) : string * string = path_of f, call_body f r
+
+:= fetch_host () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! {
+            static FETCH_LAST: std::cell::RefCell<(String, String)> =
+                std::cell::RefCell::new((String::new(), String::new()));
+            static FETCH_REPLY: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+            static FETCH_ROUTES: std::cell::RefCell<Vec<(String, std::rc::Rc<dyn Fn(std::rc::Rc<str>) -> std::rc::Rc<str>>)>> =
+                std::cell::RefCell::new(Vec::new());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_fake_reply(s: &str) { FETCH_REPLY.with(|r| *r.borrow_mut() = s.to_string()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_reply_now() -> std::rc::Rc<str> { FETCH_REPLY.with(|r| std::rc::Rc::from(r.borrow().as_str())) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_serve(path: &str, h: std::rc::Rc<dyn Fn(std::rc::Rc<str>) -> std::rc::Rc<str>>) {
+            FETCH_ROUTES.with(|r| { let mut r = r.borrow_mut(); r.retain(|(p, _)| p != path); r.push((path.to_string(), h)) })
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_post(path: &str, body: &str) -> std::rc::Rc<str> {
+            FETCH_LAST.with(|l| *l.borrow_mut() = (path.to_string(), body.to_string()));
+            let served = FETCH_ROUTES.with(|r| r.borrow().iter().find(|(p, _)| p == path).map(|(_, h)| h.clone()));
+            match served {
+                Some(h) => h(std::rc::Rc::from(body)),
+                None => FETCH_REPLY.with(|r| std::rc::Rc::from(r.borrow().as_str())),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_post_async(path: &str, body: &str, k: std::rc::Rc<dyn Fn(std::rc::Rc<str>)>) { k(fetch_post(path, body)) }
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function fetch_post_js(path, body, k) { \
+            fetch(path, { method: 'POST', body }).then(r => r.ok ? r.text() : '').then(t => k(t), () => k('')) }")]
+        extern "C" {
+            fn fetch_post_js(path: &str, body: &str, k: &wasm_bindgen::closure::Closure<dyn Fn(String)>);
+        }
+        #[cfg(target_arch = "wasm32")]
+        pub fn fetch_post_async(path: &str, body: &str, k: std::rc::Rc<dyn Fn(std::rc::Rc<str>)>) {
+            let cb = wasm_bindgen::closure::Closure::<dyn Fn(String)>::new(move |t: String| k(std::rc::Rc::from(t.as_str())));
+            fetch_post_js(path, body, &cb);
+            cb.forget()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_last_path() -> std::rc::Rc<str> { FETCH_LAST.with(|l| std::rc::Rc::from(l.borrow().0.as_str())) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn fetch_last_body() -> std::rc::Rc<str> { FETCH_LAST.with(|l| std::rc::Rc::from(l.borrow().1.as_str())) }
+        """
+
+:= post_text (path : string) (body : string) (on_reply : string -> ()) : () =
+    backend_switch {
+        TypeScript = \ () =>
+            $'fetch(!path, { method: "POST", body: !body }).then(r => r.text()).then(t => !on_reply(t))' : ()
+        Rust = \ () =>
+            fetch_host ()
+            $'fetch_post_async(&*!path, &*!body, !on_reply)' : ()
+    }
+
+:= call_remote \* req resp. (f : server_fn req resp) (r : req) (k : option resp -> ()) : () =
+    := path, body = request_of f r
+    post_text path body (\ (reply : string) => k (read_reply f reply))
+
+:= serve \* req resp. (f : server_fn req resp) (run : req -> resp) : () =
+    := path = path_of f
+    := h = \ (body : string) => ?= handler f run body ?| Some out => out | None => ""
+    backend_switch {
+        TypeScript = \ () => ()
+        Rust = \ () =>
+            fetch_host ()
+            $'fetch_serve(&*!path, !h)' : ()
+    }
+
+:= fake_reply (s : string) : () =
+    backend_switch {
+        TypeScript = \ () => ()
+        Rust = \ () =>
+            fetch_host ()
+            $'fetch_fake_reply(&*!s)' : ()
+    }
+
+:= reply_now () : string =
+    backend_switch {
+        TypeScript = \ () => ""
+        Rust = \ () =>
+            fetch_host ()
+            $'fetch_reply_now()' : string
+    }
+
+:= last_request () : string * string =
+    backend_switch {
+        TypeScript = \ () => ("", "")
+        Rust = \ () =>
+            fetch_host ()
+            ($'fetch_last_path()' : string), ($'fetch_last_body()' : string)
+    }
+
+///> rust
+:# a_remote_call_posts_the_encoded_request_to_its_path =
+    fake_reply "hello 7"
+    call_remote (greet_fn ()) 7i32 ignore
+    (request_of (greet_fn ()) 7i32, last_request ()) |> _assert_eq (("/api/greet", "7"), ("/api/greet", "7"))
+
+///> rust
+:# the_reply_reaches_the_continuation_decoded =
+    fake_reply "hello 7"
+    := k = \ (got : option string) => fake_reply (? got = Some "hello 7" ?> "decoded" |: "wrong")
+    call_remote (greet_fn ()) 7i32 k
+    reply_now () |> _assert_eq "decoded"
+
+///> rust
+:# one_declaration_serves_and_calls_itself_round_trip =
+    fake_reply "unserved"
+    serve (greet_fn ()) greet
+    := k = \ (got : option string) => fake_reply (? got = Some "hello 7" ?> "round trip" |: "wrong")
+    call_remote (greet_fn ()) 7i32 k
+    (reply_now (), last_request ()) |> _assert_eq ("round trip", ("/api/greet", "7"))

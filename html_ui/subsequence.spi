@@ -4,34 +4,44 @@
 
 :< sm'_operators
 
+:~ halved (xs : array i32) (tails : array i32) (x : i32) (lo : i32) (hi : i32) : i32 * i32 =
+    := mid = (lo + hi) / 2i32
+    ? index xs (index tails mid) < x ?> mid + 1i32, hi |: lo, mid
+
 :~ ^ first_not_below (xs : array i32) (tails : array i32) (x : i32) (lo : i32) (hi : i32) : i32 =
     ? lo >= hi
     ?> lo
     |:
-        := mid = (lo + hi) / 2i32
-        ? index xs (index tails mid) < x ?> first_not_below xs tails x (mid + 1i32) hi |: first_not_below xs tails x lo mid
+        := l, h = halved xs tails x lo hi
+        first_not_below xs tails x l h
+
+:~ predecessor (tails : array i32) (at : i32) : i32 = ? at > 0i32 ?> index tails (at - 1i32) |: 0i32 - 1i32
+
+:~ placed (xs : array i32) (tails : array i32) (prev : array i32) (i : i32) (len : i32) : i32 =
+    := at = first_not_below xs tails (index xs i) 0i32 len
+    set prev i (predecessor tails at)
+    set tails at i
+    at
 
 :~ ^ grown (xs : array i32) (tails : array i32) (prev : array i32) (i : i32) (len : i32) : i32 =
     ? i >= length xs
     ?> len
     |:
-        := at = first_not_below xs tails (index xs i) 0i32 len
-        set prev i (? at > 0i32 ?> index tails (at - 1i32) |: 0i32 - 1i32)
-        set tails at i
+        := at = placed xs tails prev i len
         grown xs tails prev (i + 1i32) (? at + 1i32 > len ?> at + 1i32 |: len)
 
 :~ ^ walked_back (prev : array i32) (i : i32) (acc : list i32) : list i32 =
     ? i < 0i32 ?> acc |: walked_back prev (index prev i) (i :: acc)
 
+:~ positions_in (xs : array i32) (n : i32) : list i32 =
+    := tails : array i32 = create n
+    := prev : array i32 = create n
+    := len = grown xs tails prev 0i32 0i32
+    walked_back prev (index tails (len - 1i32)) []
+
 :~ increasing_positions (xs : array i32) : list i32 =
     := n = length xs
-    ? n = 0i32
-    ?> []
-    |:
-        := tails : array i32 = create n
-        := prev : array i32 = create n
-        := len = grown xs tails prev 0i32 0i32
-        walked_back prev (index tails (len - 1i32)) []
+    ? n = 0i32 ?> [] |: positions_in xs n
 
 :~ ^ filled (a : array i32) (xs : list i32) (i : i32) : () =
     ?= xs ?|
@@ -45,11 +55,19 @@
     filled a xs 0i32
     increasing_positions a
 
+:~ run_time_zero () : i32 = sm'::length (file_system::read_text_or_empty "/subsequence-run-time-probe-missing")
+
 ///> rust
 ///> typescript
 :# a_longest_increasing_run_keeps_its_positions_in_order =
-    (positions_of [ 0i32; 1i32; 2i32 ], positions_of [ 2i32; 0i32; 1i32 ], positions_of [ 3i32; 1i32; 2i32; 0i32; 4i32 ], positions_of [])
-    |> _assert_eq ([ 0i32; 1i32; 2i32 ], [ 1i32; 2i32 ], [ 1i32; 2i32; 4i32 ], [])
+    (positions_of [ 0i32; 1i32; 2i32 ], positions_of [ 2i32; 0i32; 1i32 ])
+    |> _assert_eq ([ 0i32; 1i32; 2i32 ], [ 1i32; 2i32 ])
+
+///> rust
+///> typescript
+:# a_longest_increasing_run_skips_the_dips_and_an_empty_list_has_none =
+    (positions_of [ 3i32; 1i32; 2i32; 0i32; 4i32 ], positions_of [])
+    |> _assert_eq ([ 1i32; 2i32; 4i32 ], [])
 
 ///> rust
 ///> typescript
@@ -59,5 +77,5 @@
 
 ///> rust
 :# run_time_values_give_the_same_positions =
-    := zero : i32 = sm'::length (file_system::read_text_or_empty "/subsequence-run-time-probe-missing")
+    := zero : i32 = run_time_zero ()
     positions_of (listm::map (\ x => x + zero) [ 3i32; 1i32; 2i32; 0i32; 4i32 ]) |> _assert_eq [ 1i32; 2i32; 4i32 ]

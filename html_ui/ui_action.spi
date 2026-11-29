@@ -1,0 +1,68 @@
+:| action i o e =
+    | Idle :: \* i o e. action i o e
+    | Running :: \* i o e. i32 * i -> action i o e
+    | Done :: \* i o e. i32 * i * o -> action i o e
+    | Failed :: \* i o e. i32 * i * e -> action i o e
+
+:| outcome o e =
+    | Succeeded :: \* o e. o -> outcome o e
+    | Errored :: \* o e. e -> outcome o e
+
+:= version_of \* i o e. (a : action i o e) : i32 =
+    ?= a ?|
+    | Idle => 0i32
+    | Running (v, _) => v
+    | Done (v, _, _) => v
+    | Failed (v, _, _) => v
+
+:= dispatch \* i o e. (a : action i o e) (input : i) : action i o e = Running (version_of a + 1i32, input)
+
+:= settle \* i o e. (a : action i o e) (version : i32) (result : outcome o e) : action i o e =
+    ?= a ?|
+    | Running (v, input) =>
+        ? v = version
+        ?>
+            ?= result ?|
+            | Succeeded out => Done (v, input, out)
+            | Errored err => Failed (v, input, err)
+        |: a
+    | _ => a
+
+:= pending \* i o e. (a : action i o e) : bool =
+    ?= a ?|
+    | Running _ => true
+    | _ => false
+
+:= value \* i o e. (a : action i o e) : option o =
+    ?= a ?|
+    | Done (_, _, out) => Some out
+    | _ => None
+
+:= last_input \* i o e. (a : action i o e) : option i =
+    ?= a ?|
+    | Idle => None
+    | Running (_, input) => Some input
+    | Done (_, input, _) => Some input
+    | Failed (_, input, _) => Some input
+
+///> rust
+///> typescript
+:# a_dispatch_is_pending_until_its_own_result_settles =
+    := started = dispatch (Idle : action i32 i32 string) 6i32
+    := rolled = settle started 1i32 (Succeeded 4i32)
+    testing.expect ((pending started, value started, pending rolled, value rolled, last_input rolled) = (true, None, false, Some 4i32, Some 6i32)) "pending until its own result settles, then the value and input read back"
+
+///> rust
+///> typescript
+:# a_stale_result_from_an_older_dispatch_is_ignored =
+    := first = dispatch (Idle : action i32 i32 string) 6i32
+    := second = dispatch first 20i32
+    := late_first = settle second 1i32 (Succeeded 3i32)
+    := own = settle late_first 2i32 (Succeeded 17i32)
+    testing.expect ((pending late_first, value late_first, value own, last_input own) = (true, None, Some 17i32, Some 20i32)) "the stale first result is ignored and the second dispatch settles"
+
+///> rust
+///> typescript
+:# a_failure_ends_pending_without_a_value =
+    := failed = settle (dispatch (Idle : action i32 i32 string) 6i32) 1i32 (Errored "rpc down")
+    testing.expect ((pending failed, value failed, version_of failed) = (false, None, 1i32)) "a failure ends pending without a value"
