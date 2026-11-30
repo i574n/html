@@ -1,0 +1,177 @@
+:< sm'_operators
+:< ui_signals
+:< ui_view
+
+:== jsfb_row = { id : i32; label : string }
+
+:== jsfb_model = { rows : list jsfb_row; labels : ordered_map::tree i32 string; next_id : i32; selected : i32; seed : u64 }
+
+:= rows_signal () : signal jsfb_model (list jsfb_row) =
+    signal {
+        id = 0i32
+        read = \(x : jsfb_model) => x::rows
+        write = \(x : jsfb_model) (v : list jsfb_row) => { x ?| rows = v }
+        lineage = []
+    }
+
+:= selected_signal () : signal jsfb_model i32 =
+    signal {
+        id = 1i32
+        read = \(x : jsfb_model) => x::selected
+        write = \(x : jsfb_model) (v : i32) => { x ?| selected = v }
+        lineage = []
+    }
+
+:= next_id_signal () : signal jsfb_model i32 =
+    signal {
+        id = 2i32
+        read = \(x : jsfb_model) => x::next_id
+        write = \(x : jsfb_model) (v : i32) => { x ?| next_id = v }
+        lineage = []
+    }
+
+:= seed_signal () : signal jsfb_model u64 =
+    signal {
+        id = 3i32
+        read = \(x : jsfb_model) => x::seed
+        write = \(x : jsfb_model) (v : u64) => { x ?| seed = v }
+        lineage = []
+    }
+
+:= labels_signal () : signal jsfb_model (ordered_map::tree i32 string) =
+    signal {
+        id = 4i32
+        read = \(x : jsfb_model) => x::labels
+        write = \(x : jsfb_model) (v : ordered_map::tree i32 string) => { x ?| labels = v }
+        lineage = []
+    }
+
+:= jsfb_graph () : graph jsfb_model =
+    empty { rows = []; labels = ordered_map::empty (); next_id = 1i32; selected = 0i32; seed = 1u64 }
+
+:~ indexed (rows : list jsfb_row) (t : ordered_map::tree i32 string) : ordered_map::tree i32 string =
+    listm::fold (\ acc (r : jsfb_row) => ordered_map::insert ordered_map::compare_i32 r::id r::label acc) t rows
+
+:~ label_of_id (id : i32) (t : ordered_map::tree i32 string) : string =
+    ?= ordered_map::find ordered_map::compare_i32 id t ?|
+    | Some label => label
+    | None => ""
+
+:~ adjectives () : list string =
+    [ "pretty"; "large"; "big"; "small"; "tall"; "short"; "long"; "handsome"; "plain"; "quaint"; "clean"; "elegant"; "easy"
+      "angry"; "crazy"; "helpful"; "mushy"; "odd"; "unsightly"; "adorable"; "important"; "inexpensive"; "cheap"; "expensive"; "fancy" ]
+
+:~ colours () : list string = [ "red"; "yellow"; "blue"; "green"; "pink"; "brown"; "purple"; "brown"; "white"; "black"; "orange" ]
+
+:~ nouns () : list string = [ "table"; "chair"; "house"; "bbq"; "desk"; "car"; "pony"; "cookie"; "sandwich"; "burger"; "pizza"; "mouse"; "keyboard" ]
+
+:~ next_seed (s : u64) : u64 = (s * 1103515245u64 + 12345u64) % 4294967296u64
+
+:~ ^ nth_word (words : list string) (k : u64) : string =
+    ?= words ?|
+    | w :: rest => ? k = 0u64 ?> w |: nth_word rest (k - 1u64)
+    | [] => ""
+
+:~ pick (words : list string) (count : u64) (s : u64) : string = nth_word words ((s / 65536u64) % count)
+
+:~ label_of (s : u64) : string * u64 =
+    := a = next_seed s
+    := b = next_seed a
+    := c = next_seed b
+    pick (adjectives ()) 25u64 a ^^ " " ^^ pick (colours ()) 11u64 b ^^ " " ^^ pick (nouns ()) 13u64 c, c
+
+:~ ^ fresh_rows (left : i32) (id : i32) (s : u64) (acc : list jsfb_row) : list jsfb_row * u64 =
+    ? left <= 0i32
+    ?> listm::rev acc, s
+    |:
+        := label, s = label_of s
+        fresh_rows (left - 1i32) (id + 1i32) s ({ id = id; label = label } :: acc)
+
+:= made (n : i32) (g : graph jsfb_model) : list jsfb_row * graph jsfb_model =
+    := first = get g (next_id_signal ())
+    := rows, s = fresh_rows n first (get g (seed_signal ())) []
+    rows, set (set g (next_id_signal ()) (first + n)) (seed_signal ()) s
+
+:= create (n : i32) (g : graph jsfb_model) : graph jsfb_model =
+    := rows, g = made n g
+    set (set g (labels_signal ()) (indexed rows (ordered_map::empty ()))) (rows_signal ()) rows
+
+:= append_rows (g : graph jsfb_model) : graph jsfb_model =
+    := rows, g = made 1000i32 g
+    := g = set g (labels_signal ()) (indexed rows (get g (labels_signal ())))
+    set g (rows_signal ()) (listm::append (get g (rows_signal ())) rows)
+
+:~ ^ every_tenth (i : i32) (rows : list jsfb_row) : list jsfb_row =
+    ?= rows ?|
+    | r :: rest => (? i % 10i32 = 0i32 ?> { r ?| label = r::label ^^ " !!!" } |: r) :: every_tenth (i + 1i32) rest
+    | [] => []
+
+:~ ^ tenth_rows (i : i32) (rows : list jsfb_row) (acc : list jsfb_row) : list jsfb_row =
+    ?= rows ?|
+    | r :: rest => tenth_rows (i + 1i32) rest (? i % 10i32 = 0i32 ?> r :: acc |: acc)
+    | [] => acc
+
+:= update_every_tenth (g : graph jsfb_model) : graph jsfb_model =
+    := rows = every_tenth 0i32 (get g (rows_signal ()))
+    := g = set g (labels_signal ()) (indexed (tenth_rows 0i32 rows []) (get g (labels_signal ())))
+    set g (rows_signal ()) rows
+
+:= select_row (id : i32) (g : graph jsfb_model) : graph jsfb_model = set g (selected_signal ()) id
+
+:= remove_row (id : i32) (g : graph jsfb_model) : graph jsfb_model =
+    := g = set g (labels_signal ()) (ordered_map::remove ordered_map::compare_i32 id (get g (labels_signal ())))
+    set g (rows_signal ()) (listm'::filter (\ (r : jsfb_row) => r::id <> id) (get g (rows_signal ())))
+
+:= clear (g : graph jsfb_model) : graph jsfb_model = set (set g (labels_signal ()) (ordered_map::empty ())) (rows_signal ()) []
+
+:~ ^ row_at (k : i32) (rows : list jsfb_row) : option jsfb_row =
+    ?= rows ?|
+    | r :: rest => ? k <= 0i32 ?> Some r |: row_at (k - 1i32) rest
+    | [] => None
+
+:~ ^ swapped (i : i32) (a : jsfb_row) (b : jsfb_row) (rows : list jsfb_row) : list jsfb_row =
+    ?= rows ?|
+    | r :: rest => (? i = 1i32 ?> b |? i = 998i32 ?> a |: r) :: swapped (i + 1i32) a b rest
+    | [] => []
+
+:~ swap_pair (rows : list jsfb_row) (first : option jsfb_row) (second : option jsfb_row) : list jsfb_row =
+    ?= (first, second) ?|
+    | (Some a, Some b) => swapped 0i32 a b rows
+    | _ => rows
+
+:= swap_rows (g : graph jsfb_model) : graph jsfb_model =
+    := rows = get g (rows_signal ())
+    set g (rows_signal ()) (swap_pair rows (row_at 1i32 rows) (row_at 998i32 rows))
+
+:= cell_of (cls : string) (items : list (view jsfb_model phrasing)) : view jsfb_model cell_part = el (Extra TdTag) [Class cls] items
+
+:= label_view (id : i32) : view jsfb_model phrasing =
+    Leaf (Bound ([ 4i32 ], \ (g : graph jsfb_model) => label_of_id id (get g (labels_signal ()))))
+
+:= row_view (r : jsfb_row) : view jsfb_model row_part =
+    el_with (Tabular TrTag) [] [ ClassWhen ("danger", \ (g : graph jsfb_model) => get g (selected_signal ()) = r::id) ]
+        [
+            cell_of "col-md-1" [ text (sm'::obj_to_string r::id) ]
+            cell_of "col-md-4" [ on_click (select_row r::id) (el (Basic LinkTag) [Class "lbl"] [ label_view r::id ]) ]
+            cell_of "col-md-1" [ on_click (remove_row r::id) (el (Basic LinkTag) [Class "remove"] [ el (Basic SpanTag) [Class "glyphicon glyphicon-remove"] [] ]) ]
+            cell_of "col-md-6" []
+        ]
+
+:= button_of (cls : string) (caption : string) (f : graph jsfb_model -> graph jsfb_model) : view jsfb_model phrasing =
+    on_click f (el (Extra ButtonTag) [Class cls] [ text caption ])
+
+:= jsfb_view () : view jsfb_model flow =
+    el (Basic DivTag) [Class "container"]
+        [
+            el (Basic ParaTag) []
+                [
+                    button_of "run" "Create 1,000 rows" (create 1000i32)
+                    button_of "runlots" "Create 10,000 rows" (create 10000i32)
+                    button_of "add" "Append 1,000 rows" append_rows
+                    button_of "update" "Update every 10th row" update_every_tenth
+                    button_of "clear" "Clear" clear
+                    button_of "swaprows" "Swap Rows" swap_rows
+                ]
+            el (Tabular TableTag) [Class "table table-hover table-striped test-data"]
+                [ el (Tabular TbodyTag) [Class "tbody"] [ each (rows_signal ()) (\ (r : jsfb_row) => sm'::obj_to_string r::id) row_view ] ]
+        ]

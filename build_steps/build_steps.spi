@@ -1,0 +1,311 @@
+///- --package . --timeout 1200000
+:# build_steps static =
+    :< testing
+
+:< sm'_operators
+
+:~ entries (dir : string) : list string =
+    file_system::read_directory_names dir
+    |> resultm::unwrap'
+    |> am'::vec_fold' (\ names name => (sm'::from_std_string name :: names)) []
+    |> listm::rev
+
+:~ html_root () : string =
+    := root = env::get_environment_variable "HTML_ROOT"
+    ? root <> "" ?> root |: ? file_system::directory_exists "html_pages" ?> "." |: ".."
+
+:~ units () : list string =
+    [ "html_model"; "html_inline"; "html_table"; "html_parse"; "html_render"; "html_pages"; "html_walk" ]
+
+:~ is_unit_notebook (unit : string) (name : string) : bool =
+    sm'::ends_with ".spi" name && name <> sm'::concat_list "" [ unit; ".spi" ]
+
+:~ unit_notebooks (root : string) (unit : string) : list string =
+    entries (sm'::concat_list "/" [ root; unit ])
+    |> listm'::filter (is_unit_notebook unit)
+    |> listm::map (\ (name : string) => sm'::concat_list "/" [ root; unit; name ])
+
+:~ notebook_count (root : string) : i32 =
+    units () |> listm::fold (\ (n : i32) (unit : string) => n + (listm::length (unit_notebooks root unit) : i32)) 0i32
+
+:~ text_lines (text : string) : i32 =
+    := pieces = (listm::length (sm'::split_list "\n" text) : i32)
+    ? sm'::ends_with "\n" text ?> pieces - 1i32 |: pieces
+
+:~ generated_dirs () : list string = "cli" :: "markdown" :: units ()
+
+:~ generated_files (root : string) (dir : string) : list string =
+    entries (sm'::concat_list "/" [ root; dir ])
+    |> listm'::filter (\ (name : string) => sm'::ends_with ".rs" name)
+    |> listm::map (\ (name : string) => sm'::concat_list "/" [ dir; name ])
+
+:~ larger (root : string) (best : i32 * string) (rel : string) : i32 * string =
+    := lines = text_lines (file_system::read_text_or_empty (sm'::concat_list "/" [ root; rel ]))
+    ?= best ?|
+    | best_lines, _ => ? lines > best_lines ?> (lines, rel) |: best
+
+:~ larger_in_dir (root : string) (best : i32 * string) (dir : string) : i32 * string =
+    generated_files root dir |> listm::fold (larger root) best
+
+:~ largest_generated (root : string) : i32 * string =
+    generated_dirs () |> listm::fold (larger_in_dir root) (0i32, "")
+
+:~ count_text (n : i32) : string = sm'::show n
+
+:~ largest_line (root : string) (lines : i32) (rel : string) : string =
+    := count = count_text lines
+    := path = sm'::concat_list "/" [ root; rel ]
+    sm'::concat_list " / " [ "build.ps1"; "largest generated file"; sm'::concat_list "" [ count; " lines" ]; path ]
+
+:~ report_largest (root : string) : i32 =
+    ?= largest_generated root ?|
+    | lines, rel =>
+        console::write_line (largest_line root lines rel)
+        lines
+
+:~ sentinel_lines (root : string) : list string =
+    ?= largest_generated root ?|
+    | lines, rel => [ largest_line root lines rel; "HTML-OK" ]
+
+:~ stdout_path (root : string) : string = sm'::concat_list "/" [ root; "dist"; "build_steps.stdout" ]
+
+:~ write_sentinels (root : string) : list string =
+    := lines = sentinel_lines root
+    file_system::create_dir_all (sm'::concat_list "/" [ root; "dist" ]) |> resultm::unwrap'
+    file_system::write_all_text (stdout_path root) (sm'::concat_list "\n" lines)
+    lines
+
+:~ run_in (dir : string) (line : string) : i32 * string =
+    process::execution_options \ x => { x ?|
+        command = line
+        working_directory = dir |> Some |> optionm'::box
+    }
+    |> process::execute_with_options
+
+:~ run_clean_in (dir : string) (line : string) : i32 * string =
+    process::execution_options \ x => { x ?|
+        command = line
+        working_directory = dir |> Some |> optionm'::box
+        environment_variables = am'::base ;[ ("RUSTFLAGS", ""); ("CARGO_ENCODED_RUSTFLAGS", "") ]
+    }
+    |> process::execute_with_options
+
+:~ clean_exit_code_in (dir : string) (line : string) : i32 =
+    ?= run_clean_in dir line ?|
+    | code, _ => code
+
+:~ exit_code_in (dir : string) (line : string) : i32 =
+    ?= run_in dir line ?|
+    | code, _ => code
+
+:~ crates () : list (string * string) =
+    [
+        ("html_model/html_model.spi", "html_model/model.rs"); ("html_inline/html_inline.spi", "html_inline/inline.rs")
+        ("html_table/html_table.spi", "html_table/table.rs"); ("html_parse/html_parse.spi", "html_parse/parse.rs")
+        ("html_render/html_render.spi", "html_render/render.rs"); ("html_pages/html_pages.spi", "html_pages/pages.rs")
+        ("html_walk/html_walk.spi", "html_walk/walk.rs"); ("markdown/entry.spi", "markdown/entry.rs")
+        ("cli/html.spi", "cli/html.rs")
+    ]
+
+:~ crate_out (root : string) (rs : string) : string =
+    sm'::concat_list "/" [ root; "dist"; "crates"; sm'::replace "/" "_" rs ]
+
+:~ quoted_path (name : string) : string =
+    sm'::concat_list "" [ "\""; sm'::replace "\\" "/" (env::get_environment_variable name); "\"" ]
+
+:~ compile_line (root : string) (spi : string) (rs : string) : string =
+    := out = sm'::concat_list "" [ "\""; crate_out root rs; "\"" ]
+    sm'::concat_list " " [ quoted_path "SPIRAL_DOTNET"; quoted_path "SPIRAL_COMPILER_DLL"; "--backend Rust"; spi; out ]
+
+///> rust
+:# a_compile_line_uses_forward_slashes_and_quotes =
+    (sm'::contains "\\" (quoted_path "PATH"), sm'::starts_with "\"" (quoted_path "PATH")) |> _assert_eq (!-, !+)
+
+:~ crate_fails (root : string) (crate : string * string) : bool =
+    ?= crate ?|
+    | spi, rs =>
+        := code = exit_code_in root (compile_line root spi rs)
+        code <> 0i32 || file_system::file_exists (crate_out root rs) = !-
+
+:~ failed_crates (root : string) : list string =
+    file_system::create_dir_all (sm'::concat_list "/" [ root; "dist"; "crates" ]) |> resultm::unwrap'
+    crates () |> listm'::filter (crate_fails root) |> listm::map (\ ((spi, _) : string * string) => spi)
+
+:~ pinned_version (toml : string) : string =
+    ?= sm'::split_list "wasm-bindgen = \"" toml ?|
+    | _ :: rest :: _ =>
+        ?= sm'::split_list "\"" rest ?|
+        | pin :: _ => sm'::replace "=" "" pin
+        | [] => ""
+    | _ => ""
+
+:~ click_script () : string =
+    "<script>setTimeout(() => { const s = document.querySelector(\"span\"); if (s) s.click(); }, 6000);</script>"
+
+:~ with_click (html : string) : string =
+    sm'::replace "</body>" (sm'::concat_list "\n" [ click_script (); "</body>" ]) html
+
+:~ window_text (line : string) : string =
+    ? sm'::starts_with "WINDOW-TEXT " line
+    ?> sm'::replace "WINDOW-TEXT " "" line |> sm'::replace "\"" "" |> sm'::replace "\\n" "" |> sm'::trim
+    |: ""
+
+:~ shows_count (n : string) (lines : list string) : bool =
+    listm'::exists' (\ (line : string) => window_text line = n ++# "+") lines
+
+:~ window_passed (code : i32) (output : string) : bool =
+    := lines = sm'::split_list "\n" output
+    code = 0i32 && shows_count "0" lines && shows_count "1" lines
+
+:~ window_dir (target : string) : string = sm'::concat_list "/" [ target; "ui_window" ]
+
+:~ exe_named (name : string) : string = ? platform::rust_is_windows () ?> name ++# ".exe" |: name
+
+:~ window_build_lines (wt : string) (pin : string) : list string =
+    [
+        sm'::concat_list " " [
+            "cargo build --release --target wasm32-unknown-unknown"
+            "--manifest-path ui_window/web/Cargo.toml --target-dir"
+            wt
+        ]
+        sm'::concat_list " " [ "cargo build --release --manifest-path ui_window/host/Cargo.toml --target-dir"; wt ]
+        sm'::concat_list " " [ "cargo install wasm-bindgen-cli --locked --version"; pin; "--root"; wt ++# "/wbg" ]
+        sm'::concat_list " " [
+            wt ++# "/wbg/bin/" ++# exe_named "wasm-bindgen" ++# " --target web --out-dir"
+            wt ++# "/page"
+            wt ++# "/wasm32-unknown-unknown/release/ui_window_web.wasm"
+        ]
+    ]
+
+:~ failed_window_steps (root : string) (wt : string) (pin : string) : list string =
+    window_build_lines wt pin |> listm'::filter (\ (line : string) => clean_exit_code_in root line <> 0i32)
+
+:~ write_window_page (root : string) (wt : string) : () =
+    := page = file_system::read_text_or_empty (sm'::concat_list "/" [ root; "ui_window"; "web"; "index.html" ])
+    file_system::write_all_text (sm'::concat_list "/" [ wt; "page"; "index.html" ]) (with_click page)
+
+:~ host_line (wt : string) : string =
+    := host = wt ++# "/release/" ++# exe_named "ui_window_host"
+    ? platform::rust_is_windows () || env::get_environment_variable "DISPLAY" <> "" ?> host |: "xvfb-run -a " ++# host
+
+:~ run_window (root : string) (wt : string) : i32 * string =
+    process::execution_options \ x => { x ?|
+        command = host_line wt
+        working_directory = root |> Some |> optionm'::box
+        environment_variables = am'::base ;[ ("UI_WINDOW_DIR", wt ++# "/page"); ("UI_WINDOW_SECONDS", "25") ]
+    }
+    |> process::execute_with_options
+
+:~ window_check (root : string) (target : string) : list string * bool =
+    := wt = window_dir target
+    := toml = sm'::concat_list "/" [ root; "ui_window"; "web"; "Cargo.toml" ]
+    := pin = pinned_version (file_system::read_text_or_empty toml)
+    := failed = failed_window_steps root wt pin
+    write_window_page root wt
+    ?= run_window root wt ?|
+    | code, output => failed, window_passed code output
+
+:~ window_check_wanted () : bool =
+    env::get_environment_variable "CI" <> "" || env::get_environment_variable "UI_WINDOW_CHECK" <> ""
+
+:~ target_directory (json : string) : string =
+    ?= sm'::split_list "\"target_directory\":\"" json ?|
+    | _ :: rest :: _ =>
+        ?= sm'::split_list "\"" rest ?|
+        | dir :: _ => sm'::replace "\\\\" "/" dir
+        | [] => ""
+    | _ => ""
+
+:~ metadata_target (root : string) : i32 * string =
+    ?= run_in root "cargo metadata --format-version 1 --no-deps" ?|
+    | code, json => code, target_directory json
+
+:~ built_exe (target : string) : string =
+    := windows = sm'::concat_list "/" [ target; "release"; "html.exe" ]
+    ? file_system::file_exists windows ?> windows |: sm'::concat_list "/" [ target; "release"; "html" ]
+
+:~ exe_file_name (path : string) : string = ? sm'::ends_with ".exe" path ?> "html.exe" |: "html"
+
+:~ copy_to_dist (root : string) (target : string) : string =
+    := exe = built_exe target
+    := dist = sm'::concat_list "/" [ root; "dist" ]
+    file_system::create_dir_all dist |> resultm::unwrap'
+    := copied = sm'::concat_list "/" [ dist; exe_file_name exe ]
+    file_system::file_copy copied exe
+    copied
+
+///> rust
+:# the_unit_notebooks_are_the_nine_non_unit_spi_files =
+    notebook_count (html_root ()) |> _assert_eq 9i32
+
+///> rust
+:# a_text_ending_in_a_newline_counts_like_get_content =
+    (text_lines "a\nb\n", text_lines "a\nb", text_lines "") |> _assert_eq (2i32, 2i32, 1i32)
+
+///> rust
+:# the_largest_generated_file_is_under_the_1000_line_gate =
+    := lines = report_largest (html_root ())
+    ((lines > 0i32), (lines <= 1000i32)) |> _assert_eq (!+, !+)
+
+///> rust
+:# the_target_directory_is_read_from_cargo_metadata_json =
+    := windows = target_directory "{\"target_directory\":\"C:\\\\w\\\\target\"}"
+    (target_directory "{\"packages\":[],\"target_directory\":\"/w/target\",\"version\":1}", target_directory "{}", windows)
+    |> _assert_eq ("/w/target", "", "C:/w/target")
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# every_crate_compiles_from_its_spi =
+    failed_crates (html_root ()) |> _assert_eq []
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# cargo_builds_the_release =
+    clean_exit_code_in (html_root ()) "cargo build --release" |> _assert_eq 0i32
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# cargo_metadata_names_a_target_directory =
+    ?= metadata_target (html_root ()) ?|
+    | code, dir => (code, (dir <> "")) |> _assert_eq (0i32, !+)
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# the_release_binary_is_copied_into_dist =
+    ?= metadata_target (html_root ()) ?|
+    | _, target => file_system::file_exists (copy_to_dist (html_root ()) target) |> _assert_eq !+
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# the_built_html_passes_its_self_test =
+    := exe = sm'::concat_list "/" [ html_root (); "dist"; exe_named "html" ]
+    exit_code_in (html_root ()) (sm'::concat_list " " [ exe; "--self-test" ]) |> _assert_eq 0i32
+
+///> rust
+:# the_window_crate_pins_its_wasm_bindgen_version =
+    (pinned_version "[dependencies]\nwasm-bindgen = \"=0.2.130\"\n", pinned_version "x = 1")
+    |> _assert_eq ("0.2.130", "")
+
+///> rust
+:# the_page_gets_the_click_script_before_its_body_closes =
+    with_click "<body>\n</body>" |> _assert_eq (sm'::concat_list "" [ "<body>\n"; click_script (); "\n</body>" ])
+
+///> rust
+:# the_window_check_needs_a_clean_exit_and_both_counts =
+    := both = "WINDOW-TEXT \"0+\"\nWINDOW-TEXT \"1\\n+\""
+    (window_passed 0i32 both, window_passed 0i32 "WINDOW-TEXT \"0+\"", window_passed 1i32 both)
+    |> _assert_eq (!+, !-, !-)
+
+///> rust
+:# a_count_must_match_the_whole_window_text =
+    (window_text "WINDOW-TEXT \"10+\"" = "0+", window_text "WINDOW-TEXT 0+", window_text "noise")
+    |> _assert_eq (!-, "0+", "")
+
+///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
+:# in_ci_the_window_shows_zero_then_one_after_a_click =
+    ? window_check_wanted ()
+    ?>
+        ?= metadata_target (html_root ()) ?|
+        | _, target => window_check (html_root ()) target |> _assert_eq ([], !+)
+    |: _assert_eq !+ !+
+
+///> rust
+:# the_build_writes_its_sentinel_lines_for_the_oracle =
+    := lines = write_sentinels (html_root ())
+    ((listm::length lines : i32), file_system::read_text_or_empty (stdout_path (html_root ())))
+    |> _assert_eq (2i32, sm'::concat_list "\n" lines)

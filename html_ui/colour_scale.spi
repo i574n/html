@@ -1,0 +1,180 @@
+///- --package .
+:# colour_scale static =
+    :< testing
+
+:< sm'_operators
+
+:| mode =
+    | Srgb
+    | LinearLight
+    | Cielab
+    | Oklab
+    | Steps
+
+:! stop = { at : f64; red : i32; green : i32; blue : i32 }
+
+:! scale = { mode : mode; stops : list stop }
+
+:== triple = f64 * f64 * f64
+
+:= stop_at (at : f64) (red : i32) (green : i32) (blue : i32) : stop =
+    stop { at = at; red = red; green = green; blue = blue }
+
+:= scale_of (m : mode) (stops : list stop) : scale = scale { mode = m; stops = stops }
+
+:= channel_linear (c : i32) : f64 =
+    := s : f64 = conv c / 255f64
+    ? s <= 0.04045f64 ?> s / 12.92f64 |: ((s + 0.055f64) / 1.055f64) ** 2.4f64
+
+:= channel_byte (l : f64) : i32 =
+    := s = ? l <= 0.0031308f64 ?> 12.92f64 * l |: 1.055f64 * (l ** (1f64 / 2.4f64)) - 0.055f64
+    := v : i32 = conv (math::round (s * 255f64))
+    ? v < 0i32 ?> 0i32 |? v > 255i32 ?> 255i32 |: v
+
+:= raw ((stop s) : stop) : triple = conv s::red, conv s::green, conv s::blue
+
+:= linear ((stop s) : stop) : triple = channel_linear s::red, channel_linear s::green, channel_linear s::blue
+
+:= to_oklab ((r, g, b) : triple) : triple =
+    := l = math::cbrt (0.4122214708f64 * r + 0.5363325363f64 * g + 0.0514459929f64 * b)
+    := m = math::cbrt (0.2119034982f64 * r + 0.6806995451f64 * g + 0.1073969566f64 * b)
+    := s = math::cbrt (0.0883024619f64 * r + 0.2817188376f64 * g + 0.6299787005f64 * b)
+    (
+        0.2104542553f64 * l + 0.793617785f64 * m - 0.0040720468f64 * s,
+        1.9779984951f64 * l - 2.428592205f64 * m + 0.4505937099f64 * s,
+        0.0259040371f64 * l + 0.7827717662f64 * m - 0.808675766f64 * s
+    )
+
+:= from_oklab ((ll, a, b) : triple) : triple =
+    := l = (ll + 0.3963377774f64 * a + 0.2158037573f64 * b) ** 3f64
+    := m = (ll - 0.1055613458f64 * a - 0.0638541728f64 * b) ** 3f64
+    := s = (ll - 0.0894841775f64 * a - 1.291485548f64 * b) ** 3f64
+    (
+        4.0767416621f64 * l - 3.3077115913f64 * m + 0.2309699292f64 * s,
+        -1.2684380046f64 * l + 2.6097574011f64 * m - 0.3413193965f64 * s,
+        -0.0041960863f64 * l - 0.7034186147f64 * m + 1.707614701f64 * s
+    )
+
+:= lab_f (t : f64) : f64 = ? t > 0.008856f64 ?> math::cbrt t |: 7.787f64 * t + 16f64 / 116f64
+
+:= lab_inverse (t : f64) : f64 =
+    := cube = t * t * t
+    ? cube > 0.008856f64 ?> cube |: (t - 16f64 / 116f64) / 7.787f64
+
+:= to_lab ((r, g, b) : triple) : triple =
+    := x = (0.4124564f64 * r + 0.3575761f64 * g + 0.1804375f64 * b) / 0.95047f64
+    := y = 0.2126729f64 * r + 0.7151522f64 * g + 0.072175f64 * b
+    := z = (0.0193339f64 * r + 0.119192f64 * g + 0.9503041f64 * b) / 1.08883f64
+    (116f64 * lab_f y - 16f64, 500f64 * (lab_f x - lab_f y), 200f64 * (lab_f y - lab_f z))
+
+:= from_lab ((ll, a, b) : triple) : triple =
+    := fy = (ll + 16f64) / 116f64
+    := x = 0.95047f64 * lab_inverse (fy + a / 500f64)
+    := y = lab_inverse fy
+    := z = 1.08883f64 * lab_inverse (fy - b / 200f64)
+    (
+        3.2404542f64 * x - 1.5371385f64 * y - 0.4985314f64 * z,
+        -0.969266f64 * x + 1.8760108f64 * y + 0.041556f64 * z,
+        0.0556434f64 * x - 0.2040259f64 * y + 1.0572252f64 * z
+    )
+
+:= mix ((a1, a2, a3) : triple) ((b1, b2, b3) : triple) (t : f64) : triple =
+    a1 + (b1 - a1) * t, a2 + (b2 - a2) * t, a3 + (b3 - a3) * t
+
+:= clamp_byte (v : f64) : i32 =
+    := n : i32 = conv (math::round v)
+    ? n < 0i32 ?> 0i32 |? n > 255i32 ?> 255i32 |: n
+
+:= bytes_of_raw ((r, g, b) : triple) : i32 * i32 * i32 = clamp_byte r, clamp_byte g, clamp_byte b
+
+:= bytes_of_linear ((r, g, b) : triple) : i32 * i32 * i32 = channel_byte r, channel_byte g, channel_byte b
+
+:= blend (m : mode) (lo : stop) (hi : stop) (t : f64) : i32 * i32 * i32 =
+    ?= m ?|
+    | Steps => bytes_of_raw (raw lo)
+    | Srgb => bytes_of_raw (mix (raw lo) (raw hi) t)
+    | LinearLight => bytes_of_linear (mix (linear lo) (linear hi) t)
+    | Cielab => bytes_of_linear (from_lab (mix (to_lab (linear lo)) (to_lab (linear hi)) t))
+    | Oklab => bytes_of_linear (from_oklab (mix (to_oklab (linear lo)) (to_oklab (linear hi)) t))
+
+:= at_of ((stop s) : stop) : f64 = s::at
+
+:~ ^ segment (m : mode) (v : f64) (prev : stop) (rest : list stop) : i32 * i32 * i32 =
+    ?= rest ?|
+    | [] => bytes_of_raw (raw prev)
+    | next :: more =>
+        ? v < at_of next
+        ?> (
+            := span = at_of next - at_of prev
+            := t = ? span > 0f64 ?> (v - at_of prev) / span |: 0f64
+            blend m prev next t
+        )
+        |: segment m v next more
+
+:= rgb_at ((scale s) : scale) (v : f64) : i32 * i32 * i32 =
+    ?= s::stops ?|
+    | [] => 0i32, 0i32, 0i32
+    | first :: rest => ? v <= at_of first ?> bytes_of_raw (raw first) |: segment s::mode v first rest
+
+:= hex_digit (d : i32) : string =
+    ? d < 10i32
+    ?> sm'::obj_to_string d
+    |? d = 10i32
+    ?> "a"
+    |? d = 11i32
+    ?> "b"
+    |? d = 12i32
+    ?> "c"
+    |? d = 13i32
+    ?> "d"
+    |? d = 14i32
+    ?> "e"
+    |: "f"
+
+:= hex2 (n : i32) : string = hex_digit (n / 16i32) ++# hex_digit (n % 16i32)
+
+:= colour_at (s : scale) (v : f64) : string =
+    := r, g, b = rgb_at s v
+    "#" ++# hex2 r ++# hex2 g ++# hex2 b
+
+:= over_byte (base : i32) (top : i32) (alpha : f64) : i32 =
+    clamp_byte (conv base + (conv top - conv base) * alpha)
+
+:= overlay ((r, g, b) : i32 * i32 * i32) ((tr, tg, tb) : i32 * i32 * i32) (alpha : f64) : i32 * i32 * i32 =
+    over_byte r tr alpha, over_byte g tg alpha, over_byte b tb alpha
+
+:= hex_of ((r, g, b) : i32 * i32 * i32) : string = "#" ++# hex2 r ++# hex2 g ++# hex2 b
+
+:= black_white (m : mode) : scale = scale_of m [ stop_at 0f64 0i32 0i32 0i32; stop_at 1f64 255i32 255i32 255i32 ]
+
+///> rust
+:# each_mode_blends_black_to_white_its_own_way_at_the_midpoint =
+    [ Srgb; LinearLight; Cielab; Oklab; Steps ]
+    |> listm::map (\ m => colour_at (black_white m) 0.5f64)
+    |> _assert_eq [ "#808080"; "#bcbcbc"; "#777777"; "#636363"; "#000000" ]
+
+///> rust
+:# oklab_mixes_red_and_blue_into_its_perceptual_purple_and_ends_stay_exact =
+    := s = scale_of Oklab [ stop_at 0f64 255i32 0i32 0i32; stop_at 10f64 0i32 0i32 255i32 ]
+    [ colour_at s (-5f64); colour_at s 5f64; colour_at s 10f64; colour_at s 99f64 ]
+    |> _assert_eq [ "#ff0000"; "#8c53a2"; "#0000ff"; "#0000ff" ]
+
+///> rust
+:# steps_hold_each_colour_until_the_next_boundary =
+    := s =
+        scale_of Steps [
+            stop_at 32f64 0i32 0i32 255i32
+            stop_at 55f64 0i32 255i32 0i32
+            stop_at 75f64 255i32 165i32 0i32
+        ]
+    [ colour_at s 54.9f64; colour_at s 55f64; colour_at s 74.99f64; colour_at s 80f64 ]
+    |> _assert_eq [ "#0000ff"; "#00ff00"; "#00ff00"; "#ffa500" ]
+
+///> rust
+:# an_overlay_blends_a_band_colour_toward_the_night_tint_by_alpha =
+    [
+        hex_of (overlay (233i32, 204i32, 119i32) (27i32, 34i32, 60i32) 0f64)
+        hex_of (overlay (233i32, 204i32, 119i32) (27i32, 34i32, 60i32) 0.26f64)
+        hex_of (overlay (233i32, 204i32, 119i32) (27i32, 34i32, 60i32) 1f64)
+    ]
+    |> _assert_eq [ "#e9cc77"; "#b3a068"; "#1b223c" ]

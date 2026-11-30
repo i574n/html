@@ -1,0 +1,933 @@
+///- --package .
+:# ui_signals static =
+    :< testing
+
+:< sm'_operators
+
+:! signal model t = { id : i32; read : model -> t; write : model -> t -> model; lineage : list i32 }
+
+:= signal_of \* model t. (id : i32) (read : model -> t) (write : model -> t -> model) : signal model t =
+    signal { id = id; read = read; write = write; lineage = [] }
+
+:! memo model t =
+    {
+        deps : list i32
+        compute : model -> t
+        cache : model -> option t
+        store : model -> option t -> model
+    }
+
+:! reaction model = { deps : list i32; run : model -> model }
+
+:! owner = i32
+
+:! graph model =
+    {
+        model : model
+        clears : list ((model -> list i32) * (model -> model))
+        reactions : list (reaction model)
+        owned : list (owner * reaction model)
+        parents : list (owner * owner)
+        written : list i32
+    }
+
+:= empty \* model. (x : model) : graph model =
+    graph { model = x; clears = []; reactions = []; owned = []; parents = []; written = [] }
+
+:~ with_changed (id : i32) (changed : list i32) : list i32 = ? listm'::contains id changed ?> changed |: id :: changed
+
+:= take_written \* model. ((graph g) : graph model) : list i32 * graph model =
+    listm::rev g::written, graph { g ?| written = [] }
+
+:= same_owner ((owner a) : owner) ((owner b) : owner) : bool = a = b
+
+:= react_in \* model. ((graph g) : graph model) (o : owner) (r : reaction model) : graph model =
+    graph { g ?| owned = (o, r) :: g::owned }
+
+:~ not_owned_by \* model. (o : owner) ((p, _) : owner * reaction model) : bool = not (same_owner p o)
+
+:~ not_child (o : owner) ((c, _) : owner * owner) : bool = not (same_owner c o)
+
+:~ dispose_one \* model. ((graph g) : graph model) (o : owner) : graph model =
+    graph { g ?|
+        owned = g::owned |> listm'::filter (not_owned_by o)
+        parents = g::parents |> listm'::filter (not_child o)
+    }
+
+:~ ^ children_of (rows : list (owner * owner)) (o : owner) (acc : list owner) : list owner =
+    ?= rows ?|
+    | [] => acc
+    | (c, p) :: rest => children_of rest o (? same_owner p o ?> c :: acc |: acc)
+
+:~ parents_of \* model. ((graph g) : graph model) : list (owner * owner) = g::parents
+
+:~ ^ dispose_from \* model. (g : graph model) (todo : list owner) : graph model =
+    ?= todo ?|
+    | o :: rest => dispose_from (dispose_one g o) (children_of (parents_of g) o rest)
+    | [] => g
+
+:= dispose \* model. (g : graph model) (o : owner) : graph model = dispose_from g [ o ]
+
+:= live_reactions \* model. ((graph g) : graph model) : list (reaction model) =
+    listm::append g::reactions (g::owned |> listm::map (\ ((_, r) : owner * reaction model) => r))
+
+:= owned_by \* model. ((graph g) : graph model) (o : owner) : i32 =
+    listm::length (g::owned |> listm'::filter (\ ((p, _) : owner * reaction model) => same_owner p o))
+
+:= model_of \* model. ((graph g) : graph model) : model = g::model
+
+:= watch \* model t. ((graph g) : graph model) ((memo m) : memo model t) : graph model =
+    graph { g ?| clears = ((\ (_ : model) => m::deps), \(x : model) => m::store x None) :: g::clears }
+
+:= react \* model. ((graph g) : graph model) (r : reaction model) : graph model =
+    graph { g ?| reactions = r :: g::reactions }
+
+:~ ^ clear \* model. (id : i32) (x : model) (rows : list ((model -> list i32) * (model -> model))) : model =
+    ?= rows ?|
+    | (deps, wipe) :: rest => clear id (? listm'::contains id (deps x) ?> wipe x |: x) rest
+    | [] => x
+
+:~ ^ run_reactions \* model. (id : i32) (x : model) (rows : list (reaction model)) : model =
+    ?= rows ?|
+    | (reaction r) :: rest => run_reactions id (? listm'::contains id r::deps ?> r::run x |: x) rest
+    | [] => x
+
+:= get \* model t. (g : graph model) ((signal s) : signal model t) : t = s::read (model_of g)
+
+:= id_of \* model t. ((signal s) : signal model t) : i32 = s::id
+
+:= read_of \* model t. ((signal s) : signal model t) (x : model) : t = s::read x
+
+:= lineage_of \* model t. ((signal s) : signal model t) : list i32 = s::lineage
+
+:= ids_of \* model t. ((signal s) : signal model t) : list i32 = s::id :: s::lineage
+
+:== cache_fn model t = model -> option t
+
+:== store_fn model t = model -> option t -> model
+
+:= derived1 \* model a t.
+    (sa : signal model a) (f : a -> t) (cache : cache_fn model t) (store : store_fn model t)
+    : memo model t
+    =
+    memo { deps = [ id_of sa ]; compute = \ (x : model) => f (read_of sa x); cache = cache; store = store }
+
+:~ pair_compute \* model a b t. (sa : signal model a) (sb : signal model b) (f : a -> b -> t) (x : model) : t =
+    f (read_of sa x) (read_of sb x)
+
+:= derived2 \* model a b t.
+    (sa : signal model a) (sb : signal model b) (f : a -> b -> t) (cache : cache_fn model t) (store : store_fn model t)
+    : memo model t
+    =
+    memo { deps = [ id_of sa; id_of sb ]; compute = pair_compute sa sb f; cache = cache; store = store }
+
+:| ^ handles model ts =
+    | HandlesEnd :: \* model. handles model ()
+    | HandlesOn :: \* model a ts. signal model a * handles model ts -> handles model (a * ts)
+
+:= handles_end \* model. () : handles model () = HandlesEnd
+
+:= handle_on \* model a ts. (s : signal model a) (rest : handles model ts) : handles model (a * ts) =
+    HandlesOn (s, rest)
+
+:= ^ handle_ids \* model ts. (hs : handles model ts) : list i32 =
+    ?= hs ?|
+    | HandlesEnd => []
+    | HandlesOn (s, rest) => id_of s :: handle_ids rest
+
+:= ^ read_handles \* model ts. (hs : handles model ts) (x : model) : ts =
+    ?= hs ?|
+    | HandlesEnd => ()
+    | HandlesOn (s, rest) => read_of s x, read_handles rest x
+
+:= derived \* model ts t.
+    (hs : handles model ts) (f : ts -> t) (cache : cache_fn model t) (store : store_fn model t)
+    : memo model t
+    =
+    memo { deps = handle_ids hs; compute = \ (x : model) => f (read_handles hs x); cache = cache; store = store }
+
+:= effect1 \* model a. (sa : signal model a) (run : model -> model) : reaction model =
+    reaction { deps = [ id_of sa ]; run = run }
+
+:= set \* model t. ((graph g) : graph model) ((signal s) : signal model t) (v : t) : graph model =
+    ? s::read g::model = v
+    ?> graph g
+    |:
+        := x = run_reactions s::id (clear s::id (s::write g::model v) g::clears) (live_reactions (graph g))
+        := written = listm::fold (\ (ids : list i32) (id : i32) => with_changed id ids) g::written (s::id :: s::lineage)
+        graph { g ?| model = x; written = written }
+
+:! store model s = { parent : signal model s; fields : list i32 }
+
+:! field model s t = { parent_id : i32; lens : signal model t }
+
+:= store_of \* model s. (parent : signal model s) (fields : list i32) : store model s =
+    store { parent = parent; fields = fields }
+
+:~ write_through \* model t. ((signal s) : signal model t) (x : model) (v : t) : model = s::write x v
+
+:~ field_lens \* model s t. (p : signal model s) (id : i32) (get : s -> t) (put : s -> t -> s) : signal model t =
+    := write = \ (x : model) (v : t) => write_through p x (put (read_of p x) v)
+    signal { id = id; read = \ (x : model) => get (read_of p x); write = write; lineage = id_of p :: lineage_of p }
+
+:= field_of \* model s t. ((store st) : store model s) (id : i32) (get : s -> t) (put : s -> t -> s) : field model s t =
+    := p = st::parent
+    field { parent_id = id_of p; lens = field_lens p id get put }
+
+:= field_signal \* model s t. ((field f) : field model s t) : signal model t = f::lens
+
+:= effect_field \* model s t. ((field f) : field model s t) (run : model -> model) : reaction model =
+    reaction { deps = [ id_of f::lens; f::parent_id ]; run = run }
+
+:= effect_store \* model s. ((store st) : store model s) (run : model -> model) : reaction model =
+    reaction { deps = id_of st::parent :: st::fields; run = run }
+
+:= set_field \* model s t. (g : graph model) ((field f) : field model s t) (v : t) : graph model = set g f::lens v
+
+:! tracker model = { model : model; reads : list i32 }
+
+:= tracking \* model. (x : model) : tracker model = tracker { model = x; reads = [] }
+
+:~ ^ seen_id (i : i32) (ids : list i32) : bool =
+    ?= ids ?|
+    | j :: rest => j = i || seen_id i rest
+    | [] => !-
+
+:= track \* model t. ((tracker k) : tracker model) ((signal s) : signal model t) : t * tracker model =
+    s::read k::model, tracker { k ?| reads = ? seen_id s::id k::reads ?> k::reads |: listm::append k::reads [ s::id ] }
+
+:= reads_of \* model. ((tracker k) : tracker model) : list i32 = k::reads
+
+:= auto_deps \* model t. (compute : tracker model -> t * tracker model) (x : model) : list i32 =
+    := (_, k) = compute (tracking x)
+    reads_of k
+
+:~ value_of \* model t. (compute : tracker model -> t * tracker model) (y : model) : t =
+    := (v, _) = compute (tracking y)
+    v
+
+:= auto_memo \* model t.
+    (x : model) (compute : tracker model -> t * tracker model) (cache : cache_fn model t) (store : store_fn model t)
+    : memo model t
+    =
+    memo { deps = auto_deps compute x; compute = value_of compute; cache = cache; store = store }
+
+:! tracked model t =
+    {
+        compute : tracker model -> t * tracker model
+        cache : model -> option (t * list i32)
+        store : model -> option (t * list i32) -> model
+    }
+
+:= tracked_of \* model t.
+    (compute : tracker model -> t * tracker model) (cache : model -> option (t * list i32))
+    (store : model -> option (t * list i32) -> model)
+    : tracked model t
+    =
+    tracked { compute = compute; cache = cache; store = store }
+
+:~ last_reads \* model t. (cache : model -> option (t * list i32)) (x : model) : list i32 =
+    ?= cache x ?|
+    | Some (_, ds) => ds
+    | None => []
+
+:= watch_tracked \* model t. ((graph g) : graph model) ((tracked m) : tracked model t) : graph model =
+    graph { g ?| clears = (last_reads m::cache, \(x : model) => m::store x None) :: g::clears }
+
+:~ fresh_tracked \* model t. ((graph g) : graph model) ((tracked m) : tracked model t) : t * graph model =
+    := (v, k) = m::compute (tracking g::model)
+    v, graph { g ?| model = m::store g::model (Some (v, reads_of k)) }
+
+:= get_tracked \* model t. ((graph g) : graph model) ((tracked m) : tracked model t) : t * graph model =
+    ?= m::cache g::model ?|
+    | Some (v, _) => v, graph g
+    | None => fresh_tracked (graph g) (tracked m)
+
+:= tracked_deps \* model t. ((graph g) : graph model) ((tracked m) : tracked model t) : list i32 =
+    last_reads m::cache g::model
+
+:! batch model = { graph : graph model; changed : list i32 }
+
+:= batch_of \* model. (g : graph model) : batch model = batch { graph = g; changed = [] }
+
+:~ written_batch \* model t.
+    ((graph g) : graph model) ((signal s) : signal model t) (v : t) (changed : list i32)
+    : batch model
+    =
+    := written = listm::fold (\ (ids : list i32) (id : i32) => with_changed id ids) g::written (s::id :: s::lineage)
+    batch {
+        graph = graph { g ?| model = s::write g::model v; written = written }
+        changed = with_changed s::id changed
+    }
+
+:= batch_set \* model t. ((batch b) : batch model) ((signal s) : signal model t) (v : t) : batch model =
+    := (graph g) = b::graph
+    ? s::read g::model = v ?> batch b |: written_batch (graph g) (signal s) v b::changed
+
+:~ touched (changed : list i32) (deps : list i32) : bool =
+    listm::fold (\ (acc : bool) (id : i32) => acc || listm'::contains id deps) !- changed
+
+:~ wipe_touched \* model.
+    (changed : list i32) (x : model) ((deps, wipe) : (model -> list i32) * (model -> model))
+    : model
+    =
+    ? touched changed (deps x) ?> wipe x |: x
+
+:~ run_touched \* model. (changed : list i32) (x : model) ((reaction r) : reaction model) : model =
+    ? touched changed r::deps
+    ?> r::run x
+    |: x
+
+:= commit \* model. ((batch b) : batch model) : graph model =
+    := (graph g) = b::graph
+    := wiped = listm::fold (wipe_touched b::changed) g::model g::clears
+    := ran = listm::fold (run_touched b::changed) wiped (live_reactions (graph g))
+    := written = listm::fold (\ (ids : list i32) (id : i32) => with_changed id ids) g::written (listm::rev b::changed)
+    graph { g ?| model = ran; written = written }
+
+:= stored \* model t. (store : model -> option t -> model) (v : t) (x : model) : t * model = v, store x (Some v)
+
+:= get_memo \* model t. ((graph g) : graph model) ((memo m) : memo model t) : t * graph model =
+    := (v, x) = ?= m::cache g::model ?| | Some v => v, g::model | None => stored m::store (m::compute g::model) g::model
+    v, graph { g ?| model = x }
+
+:== probe_model = { a : i32; label : string; doubled : option i32; runs : i32; effects : i32 }
+
+:= a_signal () : signal probe_model i32 =
+    signal_of 0i32 (\(x : probe_model) => x::a) \(x : probe_model) (v : i32) => { x ?| a = v }
+
+:= label_signal () : signal probe_model string =
+    signal_of 1i32 (\(x : probe_model) => x::label) (\(x : probe_model) (v : string) => { x ?| label = v })
+
+:= store_doubled (x : probe_model) (v : option i32) : probe_model =
+    ?= v ?|
+    | Some _ => { x ?| doubled = v; runs = x::runs + 1i32 }
+    | None => { x ?| doubled = v }
+
+:= doubled_memo () : memo probe_model i32 =
+    memo {
+        deps = [ 0i32 ]
+        compute = \(x : probe_model) => x::a * 2i32
+        cache = \(x : probe_model) => x::doubled
+        store = store_doubled
+    }
+
+:= probe_start () : probe_model = { a = 0i32; label = ""; doubled = None; runs = 0i32; effects = 0i32 }
+
+:= probe_graph () : graph probe_model =
+    react
+        (watch (empty (probe_start ())) (doubled_memo ()))
+        (reaction { deps = [ 0i32 ]; run = \(x : probe_model) => { x ?| effects = x::effects + 1i32 } })
+
+:= read_doubled (g : graph probe_model) : i32 * graph probe_model = get_memo g (doubled_memo ())
+
+:= counts (g : graph probe_model) : i32 * i32 = (model_of g)::runs, (model_of g)::effects
+
+///> rust
+:# a_set_recomputes_the_memo_once_and_runs_its_effect_once =
+    := (_, g) = read_doubled (probe_graph ())
+    := (six, g) = read_doubled (set g (a_signal ()) 3i32)
+    (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
+
+///> rust
+:# unrelated_and_unchanged_sets_do_nothing =
+    := (_, g) = read_doubled (set (probe_graph ()) (a_signal ()) 3i32)
+    := (six, g) = read_doubled (set (set g (label_signal ()) "x") (a_signal ()) 3i32)
+    (six, counts g) |> _assert_eq (6i32, (1i32, 1i32))
+
+:= memo_deps \* model t. ((memo m) : memo model t) : list i32 = m::deps
+
+:= cached_doubled (x : probe_model) : option i32 = x::doubled
+
+:= derived_doubled () : memo probe_model i32 = derived1 (a_signal ()) (\ a => a * 2i32) cached_doubled store_doubled
+
+:= derived_sum () : memo probe_model i32 =
+    derived2 (a_signal ()) (label_signal ()) (\ a l => a + sm'::length l) cached_doubled store_doubled
+
+:= sum_handles () : handles probe_model (i32 * (string * ())) =
+    handle_on (a_signal ()) (handle_on (label_signal ()) (handles_end ()))
+
+:= derived_any_sum () : memo probe_model i32 =
+    derived (sum_handles ()) (\ ((a, (l, ())) : i32 * (string * ())) => a + sm'::length l) cached_doubled store_doubled
+
+:= any_graph () : graph probe_model = watch (empty (probe_start ())) (derived_any_sum ())
+
+:= any_sum (g : graph probe_model) : i32 * graph probe_model = get_memo g (derived_any_sum ())
+
+:= after_four () : i32 * graph probe_model =
+    any_sum (set (snd (any_sum (snd (any_sum (any_graph ()))))) (a_signal ()) 4i32)
+
+:= set_four_abc (g : graph probe_model) : graph probe_model = set (set g (a_signal ()) 4i32) (label_signal ()) "abc"
+
+:= label_only_sum () : memo probe_model i32 =
+    derived
+        (handle_on (label_signal ()) (handles_end ()))
+        \ ((l, ()) : string * ()) => sm'::length l
+        cached_doubled
+        store_doubled
+
+///> rust
+///> typescript
+:# a_variadic_derived_memo_depends_on_every_handle_in_order =
+    (
+        memo_deps (derived_any_sum ()),
+        handle_ids (handles_end () : handles probe_model ()),
+        memo_deps (label_only_sum ())
+    )
+    |> _assert_eq ([ 0i32; 1i32 ], [], [ 1i32 ])
+
+///> rust
+///> typescript
+:# a_variadic_derived_memo_reads_handles_of_different_types =
+    := g = set_four_abc (any_graph ())
+    (read_handles (sum_handles ()) (model_of g), fst (any_sum g)) |> _assert_eq ((4i32, ("abc", ())), 7i32)
+
+///> rust
+///> typescript
+:# a_variadic_derived_memo_recomputes_once_when_its_first_handle_is_set =
+    := (four, g) = after_four ()
+    (four, (model_of g)::runs) |> _assert_eq (4i32, 2i32)
+
+///> rust
+///> typescript
+:# a_variadic_derived_memo_recomputes_once_more_when_its_second_handle_is_set =
+    := (seven, g) = any_sum (set (snd (after_four ())) (label_signal ()) "abc")
+    (seven, (model_of g)::runs) |> _assert_eq (7i32, 3i32)
+
+///> rust
+///> typescript
+:# a_variadic_derived_memo_ignores_a_set_that_changes_nothing =
+    := (_, g) = any_sum (set_four_abc (any_graph ()))
+    := (seven, g) = any_sum (set g (label_signal ()) "abc")
+    (seven, (model_of g)::runs) |> _assert_eq (7i32, 1i32)
+
+:= derived_graph () : graph probe_model =
+    react
+        (watch (empty (probe_start ())) (derived_doubled ()))
+        (effect1 (a_signal ()) (\ (x : probe_model) => { x ?| effects = x::effects + 1i32 }))
+
+:= doubled_of (g : graph probe_model) : i32 * graph probe_model = get_memo g (derived_doubled ())
+
+:= after_six () : i32 * graph probe_model = doubled_of (set (snd (doubled_of (derived_graph ()))) (a_signal ()) 3i32)
+
+///> rust
+///> typescript
+:# derived_memos_take_their_dependencies_from_the_signals_they_read =
+    (memo_deps (derived_doubled ()), memo_deps (derived_sum ())) |> _assert_eq ([ 0i32 ], [ 0i32; 1i32 ])
+
+///> rust
+///> typescript
+:# a_derived_memo_recomputes_once_per_relevant_set_like_a_hand_listed_one =
+    := (six, g) = after_six ()
+    := (_, g) = doubled_of (set g (label_signal ()) "x")
+    (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
+
+:= counted_effect () : reaction probe_model =
+    reaction {
+        deps = [ 0i32; 1i32 ]
+        run = \(x : probe_model) => { x ?| effects = x::effects + 1i32 }
+    }
+
+:= batch_graph () : graph probe_model = react (watch (empty (probe_start ())) (derived_any_sum ())) (counted_effect ())
+
+:= effects_of (g : graph probe_model) : i32 = (model_of g)::effects
+
+:= batched_four_abc (g : graph probe_model) : graph probe_model =
+    commit (batch_set (batch_set (batch_of g) (a_signal ()) 4i32) (label_signal ()) "abc")
+
+///> rust
+///> typescript
+:# two_sets_one_by_one_propagate_twice =
+    := (_, g) = any_sum (batch_graph ())
+    := one_by_one = set_four_abc g
+    (fst (any_sum one_by_one), effects_of one_by_one) |> _assert_eq (7i32, 2i32)
+
+///> rust
+///> typescript
+:# a_batch_of_two_sets_propagates_once =
+    := (_, g) = any_sum (batch_graph ())
+    := (seven, after) = any_sum (batched_four_abc g)
+    (seven, effects_of after, (model_of after)::runs) |> _assert_eq (7i32, 1i32, 2i32)
+
+///> rust
+///> typescript
+:# an_unchanged_batch_does_not_propagate =
+    := (_, g) = any_sum (batch_graph ())
+    := (_, after) = any_sum (commit (batch_set (batch_of g) (a_signal ()) 0i32))
+    (effects_of after, (model_of after)::runs) |> _assert_eq (0i32, 1i32)
+
+///> rust
+:# a_memo_cannot_be_read_from_an_uncommitted_batch fails "Unification failure" =
+    := pending = batch_set (batch_of (batch_graph ())) (a_signal ()) 4i32
+    get_memo pending (derived_any_sum ()) |> ignore
+
+:= bump_by (n : i32) : reaction probe_model =
+    reaction {
+        deps = [ 0i32 ]
+        run = \(x : probe_model) => { x ?| effects = x::effects + n }
+    }
+
+:= owned_graph () : graph probe_model =
+    react_in
+        (react_in (react (empty (probe_start ())) (bump_by 100i32)) (owner 1i32) (bump_by 1i32))
+        (owner 2i32)
+        (bump_by 10i32)
+
+:= effects_after_a (g : graph probe_model) : i32 = effects_of (set g (a_signal ()) 1i32)
+
+///> rust
+///> typescript
+:# an_owners_effects_stop_once_its_scope_is_disposed_and_others_keep_running =
+    := g = owned_graph ()
+    (effects_after_a g, effects_after_a (dispose g (owner 1i32))) |> _assert_eq (111i32, 110i32)
+
+///> rust
+///> typescript
+:# a_batch_after_a_dispose_skips_the_disposed_owners_effects =
+    effects_of (commit (batch_set (batch_of (dispose (owned_graph ()) (owner 2i32))) (a_signal ()) 1i32))
+    |> _assert_eq 101i32
+
+///> rust
+///> typescript
+:# disposing_an_owner_drops_only_its_own_effects =
+    := left = dispose (owned_graph ()) (owner 1i32)
+    (owned_by left (owner 1i32), owned_by left (owner 2i32)) |> _assert_eq (0i32, 1i32)
+
+///> rust
+:# an_owner_is_a_typed_handle_not_a_bare_int fails "Unification failure" =
+    dispose (owned_graph ()) 1i32 |> ignore
+
+:~ wiped_with_effect (x : probe_model) : probe_model =
+    := wiped = store_doubled x None
+    { wiped ?| effects = wiped::effects + 1i32 }
+
+:= staged_set_probe
+    ((graph g) : graph probe_model) ((signal s) : signal probe_model i32) (v : i32)
+    : graph probe_model
+    =
+    ? s::id <> 0i32 || s::read g::model = v ?> graph g |: graph { g ?| model = wiped_with_effect (s::write g::model v) }
+
+///> rust
+:# a_staged_set_recomputes_the_memo_once_and_runs_its_effect_once =
+    := (_, g) = read_doubled (probe_graph ())
+    := (six, g) = read_doubled (staged_set_probe g (a_signal ()) 3i32)
+    (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
+
+:| ^ subs model =
+    | SubsEnd :: \* model. subs model
+    | SubsOn :: \* model. (list i32 * (model -> model)) * subs model -> subs model
+
+:= ^ id_in (id : i32) (deps : list i32) : bool =
+    ?= deps ?|
+    | [] => false
+    | d :: rest => ? id = d ?> true |: id_in id rest
+
+:= ^ apply_subs \* model. (id : i32) (x : model) (t : subs model) : model =
+    ?= t ?|
+    | SubsEnd => x
+    | SubsOn ((deps, act), rest) => apply_subs id (? id_in id deps ?> act x |: x) rest
+
+:= staged_set \* model t.
+    ((graph g) : graph model) ((signal s) : signal model t) (v : t) (table : subs model)
+    : graph model
+    =
+    ? s::read g::model = v
+    ?> graph g
+    |: graph { g ?| model = apply_subs s::id (s::write g::model v) table }
+
+:= probe_subs () : subs probe_model =
+    SubsOn (([ 0i32 ], \ (x : probe_model) => store_doubled x None),
+    SubsOn (([ 0i32 ], \ (x : probe_model) => { x ?| effects = x::effects + 1i32 }),
+    SubsEnd))
+
+:= staged_probe \* t. (g : graph probe_model) (s : signal probe_model t) (v : t) : graph probe_model =
+    staged_set g s v (probe_subs ())
+
+///> rust
+:# a_generic_staged_set_of_signal_0_recomputes_the_memo_once_and_runs_its_effect_once =
+    := (_, g) = read_doubled (probe_graph ())
+    := (six, g) = read_doubled (staged_probe g (a_signal ()) 3i32)
+    (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
+
+///> rust
+:# a_generic_staged_set_of_signal_1_wipes_no_memo_and_runs_no_effect =
+    := (_, g) = read_doubled (probe_graph ())
+    := g = staged_probe g (label_signal ()) "x"
+    := (zero, g) = read_doubled g
+    (zero, counts g) |> _assert_eq (0i32, (1i32, 0i32))
+
+:= under \* model. ((graph g) : graph model) (child : owner) (parent : owner) : graph model =
+    graph { g ?| parents = (child, parent) :: g::parents }
+
+:~ ^ lookup_parent (rows : list (owner * owner)) (o : owner) : option owner =
+    ?= rows ?|
+    | [] => None
+    | (c, p) :: rest => ? same_owner c o ?> Some p |: lookup_parent rest o
+
+:= parent_of \* model. ((graph g) : graph model) (o : owner) : option owner = lookup_parent g::parents o
+
+:= start_with (a : i32) : probe_model = { a = a; label = "xyz"; doubled = None; runs = 0i32; effects = 0i32 }
+
+:= sum_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+    := (a, t) = track t (a_signal ())
+    := (l, t) = track t (label_signal ())
+    a + sm'::length l, t
+
+:~ with_label (a : i32) (t : tracker probe_model) : i32 * tracker probe_model =
+    := (l, t) = track t (label_signal ())
+    a + sm'::length l, t
+
+:= gated_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+    := (a, t) = track t (a_signal ())
+    ? a > 5i32 ?> with_label a t |: a, t
+
+:= twice_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+    := (a, t) = track t (a_signal ())
+    := (b, t) = track t (a_signal ())
+    a + b, t
+
+:= no_cache (_ : probe_model) : option i32 = None
+
+:= no_store (x : probe_model) (_ : option i32) : probe_model = x
+
+:= auto_sum_of (x : probe_model) : memo probe_model i32 = auto_memo x sum_tracked no_cache no_store
+
+:= auto_sum_memo () : memo probe_model i32 = auto_sum_of (start_with 0i32)
+
+:= hand_sum () : memo probe_model i32 =
+    derived2 (a_signal ()) (label_signal ()) (\ a l => a + sm'::length l) no_cache no_store
+
+///> rust
+:# a_derived_records_the_signals_it_reads_as_its_dependencies =
+    (auto_deps sum_tracked (start_with 0i32), memo_deps (auto_sum_memo ()), auto_deps twice_tracked (start_with 0i32))
+    |> _assert_eq ([ 0i32; 1i32 ], [ 0i32; 1i32 ], [ 0i32 ])
+
+///> rust
+:# a_conditional_read_tracks_only_the_branch_that_ran =
+    (auto_deps gated_tracked (start_with 0i32), auto_deps gated_tracked (start_with 9i32))
+    |> _assert_eq ([ 0i32 ], [ 0i32; 1i32 ])
+
+///> rust
+:# an_auto_tracked_memo_computes_what_the_hand_listed_one_computes =
+    := g = empty (start_with 4i32)
+    := (auto, _) = get_memo g (auto_sum_of (model_of g))
+    := (hand, _) = get_memo g (hand_sum ())
+    (auto, hand) |> _assert_eq (7i32, 7i32)
+
+///> rust
+:# a_tracked_derived_cannot_read_the_model_behind_the_tracker fails "Unification failure" =
+    read_of (a_signal ()) (tracking (start_with 0i32)) |> ignore
+
+:== person = { name : string; age : i32 }
+
+:== people_model = { person : person; effects : i32 }
+
+:= person_signal () : signal people_model person =
+    signal_of 20i32 (\ (x : people_model) => x::person) (\ (x : people_model) (p : person) => { x ?| person = p })
+
+:= person_store () : store people_model person = store_of (person_signal ()) [ 21i32; 22i32 ]
+
+:= name_field () : field people_model person string =
+    field_of (person_store ()) 21i32 (\ (p : person) => p::name) (\ (p : person) (n : string) => { p ?| name = n })
+
+:= age_field () : field people_model person i32 =
+    field_of (person_store ()) 22i32 (\ (p : person) => p::age) (\ (p : person) (a : i32) => { p ?| age = a })
+
+:= count_by (n : i32) (x : people_model) : people_model = { x ?| effects = x::effects + n }
+
+:= people_start () : people_model = { person = { name = "a"; age = 1i32 }; effects = 0i32 }
+
+:= field_effects (g : graph people_model) : graph people_model =
+    react (react g (effect_field (name_field ()) (count_by 1i32))) (effect_field (age_field ()) (count_by 10i32))
+
+:= people_graph () : graph people_model =
+    react (field_effects (empty (people_start ()))) (effect_store (person_store ()) (count_by 100i32))
+
+:= effects_after (g : graph people_model) : i32 = (model_of g)::effects
+
+:= read_field \* t. (f : field people_model person t) (g : graph people_model) : t =
+    read_of (field_signal f) (model_of g)
+
+///> rust
+:# a_field_write_wakes_its_readers_and_the_whole_store_but_not_its_siblings =
+    := g = people_graph ()
+    (effects_after (set_field g (name_field ()) "b"), effects_after (set_field g (age_field ()) 3i32))
+    |> _assert_eq (101i32, 110i32)
+
+///> rust
+:# a_store_write_wakes_every_field_and_an_unchanged_field_write_wakes_none =
+    := g = people_graph ()
+    (
+        effects_after (set g (person_signal ()) { name = "c"; age = 9i32 }),
+        effects_after (set_field g (name_field ()) "a")
+    )
+    |> _assert_eq (111i32, 0i32)
+
+///> rust
+:# a_field_reads_and_writes_through_its_parent =
+    := g = set_field (people_graph ()) (age_field ()) 7i32
+    (read_field (name_field ()) g, read_field (age_field ()) g, (model_of g)::person::age)
+    |> _assert_eq ("a", 7i32, 7i32)
+
+///> rust
+:# a_store_field_cannot_be_subscribed_as_a_plain_signal fails "Unification failure" =
+    effect1 (name_field ()) (count_by 1i32) |> ignore
+
+:= family_graph () : graph probe_model =
+    := g = react_in (react_in (owned_graph ()) (owner 3i32) (bump_by 1000i32)) (owner 4i32) (bump_by 10000i32)
+    under (under g (owner 3i32) (owner 1i32)) (owner 4i32) (owner 3i32)
+
+///> rust
+///> typescript
+:# disposing_an_owner_disposes_its_children_and_grandchildren_and_leaves_siblings =
+    := g = family_graph ()
+    (effects_after_a g, effects_after_a (dispose g (owner 1i32))) |> _assert_eq (11111i32, 110i32)
+
+///> rust
+///> typescript
+:# a_disposed_owner_leaves_no_descendants =
+    := left = dispose (family_graph ()) (owner 1i32)
+    (owned_by left (owner 3i32), owned_by left (owner 4i32)) |> _assert_eq (0i32, 0i32)
+
+///> rust
+///> typescript
+:# a_disposed_owner_keeps_its_siblings_and_forgets_its_children =
+    := left = dispose (family_graph ()) (owner 1i32)
+    (owned_by left (owner 2i32), parent_of left (owner 3i32)) |> _assert_eq (1i32, None)
+
+///> rust
+:# disposing_a_leaf_owner_keeps_its_parent_running =
+    := left = dispose (family_graph ()) (owner 4i32)
+    ((model_of (set left (a_signal ()) 1i32))::effects, parent_of left (owner 3i32))
+    |> _assert_eq (1111i32, Some (owner 1i32))
+
+:! context_key model t = { id : i32; read : model -> list (owner * t); write : model -> list (owner * t) -> model }
+
+:= provide \* model t.
+    ((graph g) : graph model) (o : owner) ((context_key k) : context_key model t) (v : t)
+    : graph model
+    =
+    graph { g ?| model = k::write g::model ((o, v) :: k::read g::model) }
+
+:~ ^ owner_value \* t. (rows : list (owner * t)) (o : owner) : option t =
+    ?= rows ?|
+    | [] => None
+    | (p, v) :: rest => ? same_owner p o ?> Some v |: owner_value rest o
+
+:~ ^ nearest_value \* model t. (g : graph model) (o : owner) (rows : list (owner * t)) : option t =
+    ?= owner_value rows o ?|
+    | Some v => Some v
+    | None => ?= parent_of g o ?| | Some p => nearest_value g p rows | None => None
+
+:= use_context \* model t. (g : graph model) (o : owner) ((context_key k) : context_key model t) : option t =
+    nearest_value g o (k::read (model_of g))
+
+:== ctx_model = { theme : list (owner * string); scale : list (owner * i32) }
+
+:= ctx_start () : ctx_model = { theme = []; scale = [] }
+
+:= theme_key () : context_key ctx_model string =
+    context_key {
+        id = 10i32
+        read = \(x : ctx_model) => x::theme
+        write = \(x : ctx_model) (v : list (owner * string)) => { x ?| theme = v }
+    }
+
+:= scale_key () : context_key ctx_model i32 =
+    context_key {
+        id = 11i32
+        read = \(x : ctx_model) => x::scale
+        write = \(x : ctx_model) (v : list (owner * i32)) => { x ?| scale = v }
+    }
+
+:= ctx_graph () : graph ctx_model =
+    := g = empty (ctx_start ())
+    under (under g (owner 2i32) (owner 1i32)) (owner 3i32) (owner 2i32)
+
+///> rust
+///> typescript
+:# a_child_reads_a_value_provided_by_an_ancestor =
+    := g = provide (ctx_graph ()) (owner 1i32) (theme_key ()) "dark"
+    use_context g (owner 3i32) (theme_key ()) |> _assert_eq (Some "dark")
+
+///> rust
+///> typescript
+:# a_nearer_provider_shadows_a_farther_one =
+    := g = provide (provide (ctx_graph ()) (owner 1i32) (theme_key ()) "dark") (owner 2i32) (theme_key ()) "light"
+    use_context g (owner 3i32) (theme_key ()) |> _assert_eq (Some "light")
+
+///> rust
+///> typescript
+:# a_missing_context_key_reads_none =
+    use_context (ctx_graph ()) (owner 3i32) (scale_key ()) |> _assert_eq (None : option i32)
+
+///> rust
+:# a_context_value_is_read_at_the_keys_type_not_another fails "Unification failure" =
+    use_context (provide (ctx_graph ()) (owner 1i32) (theme_key ()) "dark") (owner 3i32) (theme_key ())
+    |> _assert_eq (Some 1i32)
+
+:| resource t e =
+    | Loading :: \* t e. resource t e
+    | Ready :: \* t e. t -> resource t e
+    | Failed :: \* t e. e -> resource t e
+
+:| resolved t =
+    | Resolved :: \* t. t -> resolved t
+
+:= value_of \* t. ((Resolved v) : resolved t) : t = v
+
+:= suspend \* t e a. (r : resource t e) (on_ready : resolved t -> a) (fallback : a) : a =
+    ?= r ?|
+    | Ready v => on_ready (Resolved v)
+    | Loading => fallback
+    | Failed _ => fallback
+
+:= suspend2 \* t u e a.
+    (r1 : resource t e) (r2 : resource u e) (on_ready : resolved t -> resolved u -> a) (fallback : a) : a =
+    ?= r1, r2 ?|
+    | (Ready x), (Ready y) => on_ready (Resolved x) (Resolved y)
+    | _ => fallback
+
+:== res_model = { data : resource string string; loads : i32 }
+
+:= res_start () : res_model = { data = Loading; loads = 0i32 }
+
+:= data_signal () : signal res_model (resource string string) =
+    signal_of 20i32 (\(x : res_model) => x::data) (\(x : res_model) (v : resource string string) => { x ?| data = v })
+
+///> rust
+///> typescript
+:# a_loading_resource_falls_back_in_suspense =
+    suspend (Loading : resource string string) (\ (r : resolved string) => value_of r) "pending" |> _assert_eq "pending"
+
+///> rust
+///> typescript
+:# a_ready_resource_yields_its_value_in_suspense =
+    suspend (Ready "hi" : resource string string) (\ (r : resolved string) => value_of r) "pending" |> _assert_eq "hi"
+
+///> rust
+///> typescript
+:# a_failed_resource_falls_back_in_suspense =
+    suspend (Failed "boom" : resource string string) (\ (r : resolved string) => value_of r) "pending"
+    |> _assert_eq "pending"
+
+///> rust
+///> typescript
+:# a_resource_signal_is_a_lens_into_the_models_state =
+    := (signal s) = data_signal ()
+    := m = s::write (res_start ()) (Ready "done")
+    suspend (s::read m) (\ (r : resolved string) => value_of r) "pending" |> _assert_eq "done"
+
+///> rust
+:# a_resource_value_cannot_be_read_outside_suspense fails "Unification failure" =
+    value_of (Loading : resource string string) |> ignore
+
+:= three_then_five (g : graph probe_model) : graph probe_model =
+    commit (batch_set (batch_set (batch_of g) (a_signal ()) 3i32) (a_signal ()) 5i32)
+
+///> rust
+///> typescript
+:# a_batched_repeat_set_of_one_signal_dedupes_to_one_effect =
+    := (_, g) = read_doubled (probe_graph ())
+    := (ten, g2) = read_doubled (three_then_five g)
+    (ten, counts g2) |> _assert_eq (10i32, (2i32, 1i32))
+
+:== live_model = { a : i32; label : string; seen : option (i32 * list i32) }
+
+:= live_start () : live_model = { a = 0i32; label = "xyz"; seen = None }
+
+:= live_a () : signal live_model i32 =
+    signal_of 40i32 (\ (x : live_model) => x::a) \ (x : live_model) (v : i32) => { x ?| a = v }
+
+:= live_label () : signal live_model string =
+    signal_of 41i32 (\ (x : live_model) => x::label) (\ (x : live_model) (v : string) => { x ?| label = v })
+
+:~ live_with_label (a : i32) (t : tracker live_model) : i32 * tracker live_model =
+    := (l, t) = track t (live_label ())
+    a + sm'::length l, t
+
+:= gated_live (t : tracker live_model) : i32 * tracker live_model =
+    := (a, t) = track t (live_a ())
+    ? a > 5i32 ?> live_with_label a t |: a, t
+
+:= gated_tracked_memo () : tracked live_model i32 =
+    tracked_of gated_live
+        \ (x : live_model) => x::seen
+        \ (x : live_model) (s : option (i32 * list i32)) => { x ?| seen = s }
+
+:= live_graph () : graph live_model = watch_tracked (empty (live_start ())) (gated_tracked_memo ())
+
+:= is_cached (g : graph live_model) : bool =
+    ?= (model_of g)::seen ?|
+    | Some _ => !+
+    | None => !-
+
+:= live_value (g : graph live_model) : i32 * graph live_model = get_tracked g (gated_tracked_memo ())
+
+:= relabeled_then_nine (g : graph live_model) : graph live_model = set (set g (live_label ()) "q") (live_a ()) 9i32
+
+:= live_deps (g : graph live_model) : list i32 = tracked_deps g (gated_tracked_memo ())
+
+:= cached_after_batch \* t. (g : graph live_model) (s : signal live_model t) (v : t) : bool =
+    is_cached (commit (batch_set (batch_of g) s v))
+
+///> rust
+:# a_tracked_memo_keeps_its_cache_across_writes_it_did_not_read =
+    := (_, g0) = live_value (live_graph ())
+    := g1 = set g0 (live_label ()) "q"
+    (live_deps g0, is_cached g1, is_cached (set g1 (live_a ()) 9i32)) |> _assert_eq ([ 40i32 ], !+, !-)
+
+///> rust
+:# a_tracked_memo_re_tracks_its_reads_on_every_run =
+    := (_, g0) = live_value (live_graph ())
+    := (v, g3) = live_value (relabeled_then_nine g0)
+    (v, live_deps g3, is_cached (set g3 (live_label ()) "zz")) |> _assert_eq (10i32, [ 40i32; 41i32 ], !-)
+
+///> rust
+:# a_batched_write_wipes_a_tracked_cache_only_when_the_last_run_read_it =
+    := (_, g0) = live_value (live_graph ())
+    (cached_after_batch g0 (live_label ()) "q", cached_after_batch g0 (live_a ()) 1i32)
+    |> _assert_eq (!+, !-)
+
+///> rust
+:# a_hand_listed_memo_still_clears_on_its_fixed_deps =
+    := (_, g) = read_doubled (probe_graph ())
+    := (twenty, g2) = read_doubled (set g (a_signal ()) 10i32)
+    (twenty, counts g2) |> _assert_eq (20i32, (2i32, 1i32))
+
+:= left_signal () : signal (i32 * i32) i32 =
+    signal_of 0i32 (\((a, _) : i32 * i32) => a) (\((_, b) : i32 * i32) (v : i32) => v, b)
+
+:= right_signal () : signal (i32 * i32) i32 =
+    signal_of 1i32 (\((_, b) : i32 * i32) => b) (\((a, _) : i32 * i32) (v : i32) => a, v)
+
+:= written_twice () : list i32 * list i32 =
+    := g = set (set (set (empty (0i32, 0i32)) (left_signal ()) 1i32) (right_signal ()) 5i32) (left_signal ()) 2i32
+    := first, g2 = take_written g
+    := second, _ = take_written (set g2 (left_signal ()) 2i32)
+    first, second
+
+///> rust
+:# writes_since_the_last_take_come_back_once_in_write_order =
+    written_twice () |> _assert_eq ([ 0i32; 1i32 ], [])
+
+:= joined ((a : resolved string), (b : resolved i32)) : string = value_of a ++# "/" ++# sm'::obj_to_string (value_of b)
+
+:= both_of (r1 : resource string string) (r2 : resource i32 string) : string =
+    suspend2 r1 r2 (\ (a : resolved string) (b : resolved i32) => joined (a, b)) "pending"
+
+///> rust
+///> typescript
+:# a_two_resource_boundary_waits_for_both_whatever_arrives_first =
+    (both_of (Ready "hi") Loading, both_of Loading (Ready 7i32), both_of Loading Loading)
+    |> _assert_eq ("pending", "pending", "pending")
+
+///> rust
+///> typescript
+:# a_two_resource_boundary_shows_both_values_once_both_are_ready =
+    both_of (Ready "hi") (Ready 7i32) |> _assert_eq "hi/7"
+
+///> rust
+///> typescript
+:# a_failed_resource_keeps_the_boundary_on_its_fallback =
+    (both_of (Failed "boom") (Ready 7i32), both_of (Ready "hi") (Failed "boom")) |> _assert_eq ("pending", "pending")

@@ -1,0 +1,155 @@
+///- --package .
+:# ui_action_form static =
+    :< testing
+
+:< sm'_operators
+:< ui_server_fn
+:< ui_action
+
+:! field r a = { name : string; get : r -> a; parse : string -> option a; show : a -> string }
+
+:= text_field \* r. (name : string) (get : r -> string) : field r string =
+    field { name = name; get = get; parse = \ (s : string) => Some s; show = id }
+
+:= int_field \* r. (name : string) (get : r -> i32) : field r i32 =
+    field { name = name; get = get; parse = int_of_text; show = \ (n : i32) => sm'::obj_to_string n }
+
+:! form r = { names : list string; encode : r -> list (string * string); decode : list (string * string) -> option r }
+
+:~ ^ lookup (name : string) (pairs : list (string * string)) : option string =
+    ?= pairs ?|
+    | (k, v) :: rest => ? k = name ?> Some v |: lookup name rest
+    | [] => None
+
+:= name_of \* r a. ((field f) : field r a) : string = f::name
+
+:= read_field \* r a. ((field f) : field r a) (pairs : list (string * string)) : option a =
+    ?= lookup f::name pairs ?| Some s => f::parse s | None => None
+
+:= shown \* r a. ((field f) : field r a) (x : r) : string * string = f::name, f::show (f::get x)
+
+:= form2 \* r a b. (fa : field r a) (fb : field r b) (make : a -> b -> r) : form r =
+    form {
+        names = [ name_of fa; name_of fb ]
+        encode = \ (x : r) => [ shown fa x; shown fb x ]
+        decode = \ (pairs : list (string * string)) =>
+            ?= read_field fa pairs, read_field fb pairs ?|
+            | Some a, Some b => Some (make a b)
+            | _ => None
+    }
+
+:= form3 \* r a b c. (fa : field r a) (fb : field r b) (fc : field r c) (make : a -> b -> c -> r) : form r =
+    form {
+        names = [ name_of fa; name_of fb; name_of fc ]
+        encode = \ (x : r) => [ shown fa x; shown fb x; shown fc x ]
+        decode = \ (pairs : list (string * string)) =>
+            ?= read_field fa pairs, read_field fb pairs, read_field fc pairs ?|
+            | Some a, Some b, Some c => Some (make a b c)
+            | _ => None
+    }
+
+:= field_names \* r. ((form fm) : form r) : list string = fm::names
+
+:= escape_text (s : string) : string =
+    s |> sm'::replace "%" "%25" |> sm'::replace "&" "%26" |> sm'::replace "=" "%3D" |> sm'::replace "+" "%2B"
+    |> sm'::replace " " "+"
+
+:= unescape_text (s : string) : string =
+    s |> sm'::replace "+" " " |> sm'::replace "%2B" "+" |> sm'::replace "%3D" "=" |> sm'::replace "%26" "&"
+    |> sm'::replace "%25" "%"
+
+:= encode_pairs (pairs : list (string * string)) : string =
+    pairs
+    |> listm::map (\ ((k, v) : string * string) => escape_text k ++# "=" ++# escape_text v)
+    |> sm'::concat_list "&"
+
+:= decode_pair (part : string) : option (string * string) =
+    ?= sm'::split_list "=" part ?|
+    | k :: v :: [] => Some (unescape_text k, unescape_text v)
+    | k :: [] ?& k <> "" => Some (unescape_text k, "")
+    | _ => None
+
+:= decode_pairs (body : string) : list (string * string) =
+    sm'::split_list "&" body
+    |> listm::fold (\ acc (part : string) => ?= decode_pair part ?| Some p => p :: acc | None => acc) []
+    |> listm::rev
+
+:= form_body \* r. ((form fm) : form r) (x : r) : string = encode_pairs (fm::encode x)
+
+:= form_read \* r. ((form fm) : form r) (body : string) : option r = fm::decode (decode_pairs body)
+
+:= form_server_fn \* r o.
+    (path : string) (fm : form r) (reply : o -> string) (read : string -> option o) : server_fn r o =
+    server_fn {
+        path = path
+        encode_request = form_body fm
+        decode_request = form_read fm
+        encode_response = reply
+        decode_response = read
+    }
+
+:= form_attrs \* r o. (f : server_fn r o) (fm : form r) : list (string * string) =
+    [
+        ("action", path_of f)
+        ("method", "post")
+        ("enctype", "application/x-www-form-urlencoded")
+        ("data-fields", sm'::concat_list "," (field_names fm))
+    ]
+
+:= server_dispatch \* r o.
+    (f : server_fn r o) (a : action r o string) (input : r) (k : action r o string -> ()) : action r o string =
+    := running = dispatch a input
+    := version = version_of running
+    call_remote f input (\ (reply : option o) =>
+        k (settle running version (?= reply ?| Some out => Succeeded out | None => Errored "the reply did not decode")))
+    running
+
+:== signup = { name : string; age : i32 }
+
+:= signup_form () : form signup =
+    form2 (text_field "name" (\ (s : signup) => s::name)) (int_field "age" (\ (s : signup) => s::age))
+        (\ (name : string) (age : i32) => { name = name; age = age })
+
+:= signup_fn () : server_fn signup string =
+    form_server_fn "/api/signup" (signup_form ()) id (\ (s : string) => Some s)
+
+:= welcome (s : signup) : string = "welcome " ++# s::name ++# " " ++# sm'::obj_to_string s::age
+
+///> rust
+///> typescript
+:# a_record_round_trips_through_its_form_body_with_escaped_values =
+    := body = form_body (signup_form ()) { name = "ann & bo = 1+1"; age = 30i32 }
+    := back =
+        ?= form_read (signup_form ()) body ?|
+        | Some s => s::name ++# "|" ++# sm'::obj_to_string s::age
+        | None => "none"
+    (body, back) |> _assert_eq ("name=ann+%26+bo+%3D+1%2B1&age=30", "ann & bo = 1+1|30")
+
+///> rust
+///> typescript
+:# a_body_missing_a_field_or_with_a_bad_number_decodes_to_nothing =
+    := names = \ (r : option signup) => ?= r ?| Some _ => "some" | None => "none"
+    (names (form_read (signup_form ()) "name=ann"), names (form_read (signup_form ()) "name=ann&age=x"))
+    |> _assert_eq ("none", "none")
+
+///> rust
+///> typescript
+:# the_native_form_posts_to_the_server_function_path_with_its_field_names =
+    form_attrs (signup_fn ()) (signup_form ())
+    |> _assert_eq
+        [
+            ("action", "/api/signup")
+            ("method", "post")
+            ("enctype", "application/x-www-form-urlencoded")
+            ("data-fields", "name,age")
+        ]
+
+///> rust
+:# a_server_action_is_pending_then_settles_from_the_served_reply =
+    serve (signup_fn ()) welcome
+    := idle = (Idle : action signup string string)
+    := k = \ (done : action signup string string) =>
+        fake_reply (?= value done ?| Some text => text | None => "no value")
+    := running = server_dispatch (signup_fn ()) idle { name = "ann"; age = 30i32 } k
+    (pending running, reply_now (), last_request ())
+    |> _assert_eq (true, "welcome ann 30", ("/api/signup", "name=ann&age=30"))

@@ -1,0 +1,20 @@
+packageDir = '../deps/spiral/lib'
+packages = ['|core-', 'spiral-']
+modules = '''
+subsequence
+colour_scale
+ui_signals
+ui_view
+ui_dom
+ui_dom_web
+ui_head
+ui_parity
+ui_routes
+ui_server_fn
+ui_action
+ui_action_form
+ui_island
+ui_theme
+ui_markdown
+summary_panel
+'''

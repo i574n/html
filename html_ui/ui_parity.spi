@@ -1,0 +1,462 @@
+///- --package .
+:# ui_parity static =
+    :< testing
+
+:< sm'_operators
+
+:| reactive_capability =
+    | AutoTracking
+    | GlitchFree
+    | Batching
+    | OwnerCleanup
+    | AsyncResources
+    | Context
+    | Stores
+
+:| view_capability =
+    | TypedViews
+    | ContentModel
+    | ElementAttributes
+    | EventPayloads
+    | StaticTemplates
+    | KeyedLists
+    | Directives
+
+:| app_capability =
+    | ServerRender
+    | Hydration
+    | Islands
+    | ServerFunctions
+    | TypedRoutes
+    | Suspense
+    | Transitions
+    | StreamingSsr
+    | ErrorBoundaries
+    | ActionsForms
+    | HeadMeta
+    | NestedRoutes
+
+:| capability =
+    | Reactive : reactive_capability
+    | View : view_capability
+    | App : app_capability
+
+:| support =
+    | Full
+    | Partial
+    | Missing
+
+:| checked =
+    | AtCompile
+    | AtRuntime
+    | Unchecked
+    | NoMisuse
+
+:== side = { support : support; checked : checked }
+
+:== parity_row = { capability : capability; leptos : side; ours : side; goal : side }
+
+:= s (support : support) (checked : checked) : side = { support = support; checked = checked }
+
+:= row (c : capability) (leptos : side) (ours : side) (goal : side) : parity_row =
+    { capability = c; leptos = leptos; ours = ours; goal = goal }
+
+:= auto_tracking () : parity_row = row (Reactive AutoTracking) (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+
+:= glitch_free () : parity_row = row (Reactive GlitchFree) (s Full NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+
+:= batching () : parity_row = row (Reactive Batching) (s Partial NoMisuse) (s Full AtCompile) (s Full AtCompile)
+
+:= owner_cleanup () : parity_row = row (Reactive OwnerCleanup) (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+
+:= async_resources () : parity_row =
+    row (Reactive AsyncResources) (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+
+:= context () : parity_row = row (Reactive Context) (s Full AtRuntime) (s Full AtCompile) (s Full AtCompile)
+
+:= stores () : parity_row = row (Reactive Stores) (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+
+:= reactive_rows () : list parity_row =
+    [ auto_tracking (); glitch_free (); batching (); owner_cleanup (); async_resources (); context (); stores () ]
+
+:= typed_views () : parity_row = row (View TypedViews) (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+
+:= content_model () : parity_row = row (View ContentModel) (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+
+:= element_attributes () : parity_row =
+    row (View ElementAttributes) (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+
+:= event_payloads () : parity_row = row (View EventPayloads) (s Partial Unchecked) (s Full AtCompile) (s Full AtCompile)
+
+:= static_templates () : parity_row =
+    row (View StaticTemplates) (s Partial NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+
+:= keyed_lists () : parity_row = row (View KeyedLists) (s Partial Unchecked) (s Full AtRuntime) (s Full AtCompile)
+
+:= directives () : parity_row = row (View Directives) (s Full Unchecked) (s Full AtCompile) (s Full AtCompile)
+
+:= view_rows () : list parity_row =
+    [
+        typed_views ()
+        content_model ()
+        element_attributes ()
+        event_payloads ()
+        static_templates ()
+        keyed_lists ()
+        directives ()
+    ]
+
+:= server_render () : parity_row = row (App ServerRender) (s Full NoMisuse) (s Full NoMisuse) (s Full NoMisuse)
+
+:= hydration () : parity_row = row (App Hydration) (s Full AtRuntime) (s Full AtRuntime) (s Full AtCompile)
+
+:= islands () : parity_row = row (App Islands) (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+
+:= server_functions () : parity_row =
+    row (App ServerFunctions) (s Full AtCompile) (s Full AtCompile) (s Full AtCompile)
+
+:= typed_routes () : parity_row = row (App TypedRoutes) (s Partial AtRuntime) (s Full AtCompile) (s Full AtCompile)
+
+:= suspense () : parity_row = row (App Suspense) (s Full AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+
+:= transitions () : parity_row = row (App Transitions) (s Full AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+
+:= streaming_ssr () : parity_row = row (App StreamingSsr) (s Full NoMisuse) (s Missing NoMisuse) (s Full NoMisuse)
+
+:= error_boundaries () : parity_row =
+    row (App ErrorBoundaries) (s Full AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+
+:= actions_forms () : parity_row = row (App ActionsForms) (s Full AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+
+:= head_meta () : parity_row = row (App HeadMeta) (s Full Unchecked) (s Missing NoMisuse) (s Full AtCompile)
+
+:= nested_routes () : parity_row = row (App NestedRoutes) (s Full AtRuntime) (s Missing NoMisuse) (s Full AtCompile)
+
+:= app_rows () : list parity_row =
+    [
+        server_render ()
+        hydration ()
+        islands ()
+        server_functions ()
+        typed_routes ()
+        suspense ()
+        transitions ()
+        streaming_ssr ()
+        error_boundaries ()
+        actions_forms ()
+        head_meta ()
+        nested_routes ()
+    ]
+
+:= parity_rows () : list parity_row = listm::append (reactive_rows ()) (listm::append (view_rows ()) (app_rows ()))
+
+:= leptos_checks_late (r : parity_row) : bool = r::leptos::checked = AtRuntime || r::leptos::checked = Unchecked
+
+:= wins_on_paper (r : parity_row) : bool = leptos_checks_late r = !- || r::goal::checked = AtCompile
+
+:= reached (r : parity_row) : bool = r::ours = r::goal
+
+:= open_rows () : list capability =
+    parity_rows ()
+    |> listm'::filter (\ (r : parity_row) => reached r = !-)
+    |> listm::map \ (r : parity_row) => r::capability
+
+:= ours_and_reached (r : parity_row) : side * bool = r::ours, reached r
+
+:| owner_item =
+    | SotaHydrateCompile
+    | SotaKeyedCompile
+    | SotaIslands
+    | SotaServerFunctions
+    | SotaSuspenseStreaming
+    | SotaErrorBoundaries
+    | SotaActionsForms
+    | SotaHeadMeta
+    | SotaNestedRoutes
+    | JsfbCreate1k
+    | JsfbReplace
+    | JsfbRowBuild
+    | JsfbClear
+    | DomPerf
+    | WasmSize
+    | JsfbMemoryStartup
+    | DxReloadTime
+
+:= item_id (o : owner_item) : string =
+    ?= o ?|
+    | SotaHydrateCompile => "UI-SOTA-HYDRATE-COMPILE"
+    | SotaKeyedCompile => "UI-SOTA-KEYED-COMPILE"
+    | SotaIslands => "UI-SOTA-ISLANDS"
+    | SotaServerFunctions => "UI-SOTA-SERVER-FUNCTIONS"
+    | SotaSuspenseStreaming => "UI-SOTA-SUSPENSE-STREAMING"
+    | SotaErrorBoundaries => "UI-SOTA-ERROR-BOUNDARIES"
+    | SotaActionsForms => "UI-SOTA-ACTIONS-FORMS"
+    | SotaHeadMeta => "UI-SOTA-HEAD-META"
+    | SotaNestedRoutes => "UI-SOTA-NESTED-ROUTES"
+    | JsfbCreate1k => "UI-BENCH-JSFB-CREATE1K"
+    | JsfbReplace => "UI-BENCH-JSFB-REPLACE"
+    | JsfbRowBuild => "UI-BENCH-JSFB-ROW-BUILD"
+    | JsfbClear => "UI-BENCH-JSFB-CLEAR"
+    | DomPerf => "HTML-UI-DOM-PERF"
+    | WasmSize => "UI-WASM-SIZE"
+    | JsfbMemoryStartup => "UI-BENCH-JSFB-MEMORY-STARTUP"
+    | DxReloadTime => "UI-DX-RELOAD-TIME"
+
+:= owner_of (c : capability) : option owner_item =
+    ?= c ?|
+    | App Hydration => Some SotaHydrateCompile
+    | View KeyedLists => Some SotaKeyedCompile
+    | App Islands => Some SotaIslands
+    | App ServerFunctions => Some SotaServerFunctions
+    | App Suspense => Some SotaSuspenseStreaming
+    | App Transitions => Some SotaSuspenseStreaming
+    | App StreamingSsr => Some SotaSuspenseStreaming
+    | App ErrorBoundaries => Some SotaErrorBoundaries
+    | App ActionsForms => Some SotaActionsForms
+    | App HeadMeta => Some SotaHeadMeta
+    | App NestedRoutes => Some SotaNestedRoutes
+    | _ => None
+
+:= owner_text (c : capability) : string =
+    ?= owner_of c ?|
+    | Some o => item_id o
+    | None => ""
+
+:= unowned_open_rows () : list capability = open_rows () |> listm'::filter (\ (c : capability) => owner_of c = None)
+
+:| measure =
+    | Create1k
+    | Replace1k
+    | Update10th1k
+    | Select1k
+    | Swap1k
+    | Remove1k
+    | Create10k
+    | Append1k
+    | Clear1k
+    | WasmBytes
+    | ReadyMemory
+    | Startup
+    | EditToReload
+
+:| unit =
+    | Ms
+    | Bytes
+    | Megabytes
+
+:| reading =
+    | Measured : f64
+    | Unmeasured
+
+:== measured_row = { measure : measure; unit : unit; run : string; leptos : reading; ours : reading }
+
+:= measured (m : measure) (u : unit) (run : string) (leptos : reading) (ours : reading) : measured_row =
+    { measure = m; unit = u; run = run; leptos = leptos; ours = ours }
+
+:= bench9c (m : measure) (leptos : f64) (ours : f64) : measured_row =
+    measured m Ms "bench9c 11-21 ganymede hybrid" (Measured leptos) (Measured ours)
+
+:= unmeasured (m : measure) (u : unit) : measured_row = measured m u "none" Unmeasured Unmeasured
+
+:= measured_rows () : list measured_row =
+    [
+        bench9c Create1k 285.0 305.0
+        bench9c Replace1k 321.0 363.0
+        bench9c Update10th1k 34.1 36.2
+        bench9c Select1k 11.4 10.1
+        bench9c Swap1k 25.1 35.6
+        bench9c Remove1k 28.8 32.6
+        bench9c Create10k 3141.0 4113.0
+        bench9c Append1k 308.0 413.0
+        bench9c Clear1k 47.4 70.8
+        measured WasmBytes Bytes "bench-7 11-20 ganymede hybrid" (Measured 298673.0) (Measured 356155.0)
+        measured ReadyMemory Megabytes "bench14 11-25 ganymede hybrid 2-pass mean" (Measured 113.1) (Measured 116.7)
+        measured Startup Ms "bench14 11-25 ganymede hybrid 2-pass mean" (Measured 105.5) (Measured 97.5)
+        unmeasured EditToReload Ms
+    ]
+
+:= at_or_below (leptos : f64) (r : reading) : bool =
+    ?= r ?|
+    | Measured ours => ours <= leptos
+    | Unmeasured => !-
+
+:= measured_reached (r : measured_row) : bool =
+    ?= r::leptos ?|
+    | Measured leptos => at_or_below leptos r::ours
+    | Unmeasured => !-
+
+:= open_measures () : list measure =
+    measured_rows ()
+    |> listm'::filter (\ (r : measured_row) => measured_reached r = !-)
+    |> listm::map \ (r : measured_row) => r::measure
+
+///> rust
+:# every_row_where_leptos_checks_late_aims_for_a_compile_time_check =
+    parity_rows () |> listm::fold (\ ok (r : parity_row) => ok && wins_on_paper r) !+ |> _assert_eq !+
+
+///> rust
+:# the_matrix_names_all_26_capabilities_and_seventeen_have_reached_their_goal =
+    (listm::length (parity_rows ()), listm::length (open_rows ())) |> _assert_eq (26i32, 9i32)
+
+///> rust
+:# every_reactive_row_has_reached_its_goal =
+    reactive_rows ()
+    |> listm'::filter (\ (r : parity_row) => reached r = !-)
+    |> listm::map (\ (r : parity_row) => r::capability)
+    |> _assert_eq ([] : list capability)
+
+///> rust
+:# every_view_row_but_keyed_lists_has_reached_its_goal =
+    view_rows ()
+    |> listm'::filter (\ (r : parity_row) => reached r = !-)
+    |> listm::map (\ (r : parity_row) => r::capability)
+    |> _assert_eq [ View KeyedLists ]
+
+///> rust
+:# keyed_lists_move_minimally_and_refuse_duplicate_keys_at_run_time =
+    := keyed = view_rows () |> listm'::filter (\ (r : parity_row) => r::capability = View KeyedLists)
+    keyed |> listm::map ours_and_reached |> _assert_eq [ s Full AtRuntime, !- ]
+
+///> rust
+:# typed_routes_and_server_functions_reached_their_goal_and_the_other_new_app_rows_are_open =
+    app_rows ()
+    |> listm'::filter (\ (r : parity_row) => reached r = !-)
+    |> listm::map (\ (r : parity_row) => r::capability)
+    |> _assert_eq
+        [
+            App Hydration
+            App Suspense
+            App Transitions
+            App StreamingSsr
+            App ErrorBoundaries
+            App ActionsForms
+            App HeadMeta
+            App NestedRoutes
+        ]
+
+///> rust
+:# only_select_and_startup_are_at_or_below_leptos_and_unmeasured_fronts_stay_open =
+    open_measures ()
+    |> _assert_eq
+        [
+            Create1k
+            Replace1k
+            Update10th1k
+            Swap1k
+            Remove1k
+            Create10k
+            Append1k
+            Clear1k
+            WasmBytes
+            ReadyMemory
+            EditToReload
+        ]
+
+///> rust
+:# a_row_without_a_leptos_number_never_counts_as_reached =
+    measured_reached (measured Startup Ms "probe" Unmeasured (Measured 1.0)) |> _assert_eq !-
+
+:= measure_owner (m : measure) : option owner_item =
+    ?= m ?|
+    | Create1k => Some JsfbCreate1k
+    | Replace1k => Some JsfbReplace
+    | Update10th1k => Some DomPerf
+    | Swap1k => Some DomPerf
+    | Remove1k => Some DomPerf
+    | Create10k => Some JsfbRowBuild
+    | Append1k => Some JsfbRowBuild
+    | Clear1k => Some JsfbClear
+    | WasmBytes => Some WasmSize
+    | ReadyMemory => Some JsfbMemoryStartup
+    | Startup => Some JsfbMemoryStartup
+    | EditToReload => Some DxReloadTime
+    | _ => None
+
+:= unowned_open_measures () : list measure =
+    open_measures () |> listm'::filter (\ (m : measure) => measure_owner m = None)
+
+///> rust
+:# every_open_measure_names_its_owning_item =
+    unowned_open_measures () |> _assert_eq ([] : list measure)
+
+///> rust
+:# every_open_row_names_its_owning_item =
+    unowned_open_rows () |> _assert_eq ([] : list capability)
+
+///> rust
+:# suspense_transitions_and_streaming_share_one_owner_and_head_meta_has_its_own =
+    [ App Suspense; App Transitions; App StreamingSsr; App HeadMeta ]
+    |> listm::map owner_text
+    |> _assert_eq
+        [
+            "UI-SOTA-SUSPENSE-STREAMING"
+            "UI-SOTA-SUSPENSE-STREAMING"
+            "UI-SOTA-SUSPENSE-STREAMING"
+            "UI-SOTA-HEAD-META"
+        ]
+
+///> rust
+:# a_reached_row_names_no_owner =
+    [ Reactive Stores; App TypedRoutes ] |> listm::map owner_text |> _assert_eq [ ""; "" ]
+
+:| view_arm =
+    | ArmLeaf
+    | ArmElement
+    | ArmFragment
+    | ArmClick
+    | ArmChange
+    | ArmKey
+    | ArmInput
+    | ArmEach
+    | ArmStream
+
+:| hydrate_site =
+    | NodeArm : view_arm
+    | KeyAttribute
+
+:| hydrate_source =
+    | OneSource
+    | Duplicated : list string
+
+:== hydrate_row = { site : hydrate_site; server : string; client : string; source : hydrate_source }
+
+:= arm_row (arm : view_arm) : hydrate_row =
+    { site = NodeArm arm; server = "ui_view render_node"; client = "ui_dom mount_node"; source = OneSource }
+
+:= key_copies () : list string =
+    [
+        "ui_view.spi:368"; "ui_view.spi:414"; "ui_dom.spi:272"; "ui_dom.spi:588"; "ui_dom.spi:993"
+        "ui_dom_web.spi:117"; "ui_dom_web.spi:264"; "ui_dom_web.spi:508"; "ui_dom_web.spi:828"
+    ]
+
+:= key_row () : hydrate_row =
+    { site = KeyAttribute; server = "data-key"; client = "data-key"; source = Duplicated (key_copies ()) }
+
+:= hydrate_rows () : list hydrate_row =
+    := arms = [ ArmLeaf; ArmElement; ArmFragment; ArmClick; ArmChange; ArmKey; ArmInput; ArmEach; ArmStream ]
+    listm::append (listm::map arm_row arms) [ key_row () ]
+
+:= single_source (r : hydrate_row) : bool =
+    ?= r::source ?|
+    | OneSource => !+
+    | Duplicated _ => !-
+
+:= copy_count (r : hydrate_row) : i32 =
+    ?= r::source ?|
+    | Duplicated sites => listm::length sites
+    | OneSource => 0i32
+
+///> rust
+:# hydration_shape_has_one_source_except_the_key_attribute =
+    := rows = hydrate_rows ()
+    := same = rows |> listm'::filter single_source
+    := split = rows |> listm'::filter (\ (r : hydrate_row) => single_source r = !-)
+    (listm::length same : i32, split |> listm::map (\ (r : hydrate_row) => r::site))
+    |> _assert_eq (9i32, [ KeyAttribute ])
+
+///> rust
+:# the_key_attribute_is_spelled_in_nine_code_sites =
+    hydrate_rows ()
+    |> listm'::filter (\ (r : hydrate_row) => single_source r = !-)
+    |> listm::map copy_count
+    |> _assert_eq [ 9i32 ]
