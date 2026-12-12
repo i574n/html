@@ -27,6 +27,8 @@
     | DefineTemplate : i32 * list dom_op
     | CloneTemplate : i32 * i32 * i32
     | RemoveAttr : i32 * string
+    | SetTitle : string
+    | SetMeta : string * string
 
 :| bound_target =
     | ToText
@@ -45,8 +47,6 @@
 := key_text ((row_key s) : row_key) : string = s
 
 := same_key (a : row_key) (b : row_key) : bool = key_text a = key_text b
-
-:= key_in (k : row_key) (keys : list row_key) : bool = listm'::contains (key_text k) (listm::map key_text keys)
 
 :== row_entry = row_key * i32 * i32
 
@@ -137,7 +137,9 @@
 := alive \* m. (gone : dict::dict i32 ()) ((binding b) : binding m) : bool = ? dict::has b::node gone ?> !- |: !+
 
 :~ kept_in_order \* t. (keep : t -> bool) (xs : list t) : list t =
-    xs |> listm::fold (\ acc x => ? keep x ?> x :: acc |: acc) [] |> listm::rev
+    ? listm::fold (\ (all : bool) x => all && keep x) !+ xs
+    ?> xs
+    |: xs |> listm::fold (\ acc x => ? keep x ?> x :: acc |: acc) [] |> listm::rev
 
 := kept_handler \* t. (gone : dict::dict i32 ()) ((_, node, _) : i32 * i32 * t) : bool =
     ? dict::has node gone ?> !- |: !+
@@ -147,16 +149,18 @@
     | (j, _, _) :: _ => j + 1i32
     | [] => 0i32
 
-:= drop_rows \* m. (gone : list row_entry) ((parts p) : parts m) : parts m =
+:= forget_rows \* m. (gone : list row_entry) ((parts p) : parts m) : parts m =
     ?= gone ?|
     | [] => parts p
     | _ =>
-        := ops = listm::fold (\ acc (_, root, hi) => Remove (root, hi) :: acc) p::ops gone
         := ids = gone_ids gone
-        := binds = kept_in_order (alive ids) p::binds
         := handlers = kept_in_order (kept_handler ids) p::handlers
         := inputs = kept_in_order (kept_handler ids) p::inputs
-        parts { p ?| ops = ops; binds = binds; handlers = handlers; inputs = inputs }
+        parts { p ?| handlers = handlers; inputs = inputs }
+
+:= drop_rows \* m. (gone : list row_entry) (ps : parts m) : parts m =
+    := (parts p) = forget_rows gone ps
+    parts { p ?| ops = listm::fold (\ acc (_, root, hi) => Remove (root, hi) :: acc) p::ops gone }
 
 := row_of (wanted : row_key) (rows : list row_entry) : option row_entry =
     listm::fold (\ acc (k, lo, hi) => ? same_key k wanted ?> Some (k, lo, hi) |: acc) None rows
@@ -193,6 +197,12 @@
     | [], [] => !+
     | _ => !-
 
+
+:~ ^ tail_after \* r. (items : list (string * r)) (rows : list row_entry) : option (list (string * r)) =
+    ?= rows, items ?|
+    | [], rest => Some rest
+    | ((k, _, _) :: es), ((key, _) :: xs) => ? key_text k = key ?> tail_after xs es |: None
+    | _ => None
 
 := with_op \* m. (op : dom_op) ((parts s) : parts m) : parts m = parts { s ?| ops = op :: s::ops }
 
@@ -322,6 +332,19 @@
 := with_node \* m. ((mounted s) : mounted m) (parent : i32) (op : dom_op) : mounted m =
     mounted { s ?| next = s::next + 1i32; ops = Append (parent, s::next) :: op :: s::ops }
 
+:= head_op (e : ui_head::head_entry) : list dom_op =
+    ?= ui_head::title_of e ?|
+    | Some t => [ SetTitle t ]
+    | None =>
+        ?= ui_head::meta_of e ?|
+        | Some (name, content) => [ SetMeta (name, content) ]
+        | None => []
+
+:= head_ops (es : list ui_head::head_entry) : list dom_op = es |> listm::map head_op |> listm::concat
+
+:= with_head \* m. (es : list ui_head::head_entry) ((mounted s) : mounted m) : mounted m =
+    mounted { s ?| ops = listm::fold (\ acc op => op :: acc) s::ops (head_ops es) }
+
 := text_node \* m. (parent : i32) (text : string) ((mounted s) : mounted m) : mounted m =
     with_node (mounted s) parent (CreateText (s::next, text))
 
@@ -358,6 +381,8 @@
     | LiveDisabled off => flag_binding g id "disabled" off
     | LiveSelected picked => flag_binding g id "selected" picked
     | LiveClass _ => None
+    | LiveDrawn (ids, draw) => Some (with_deps ids (new_binding g id draw (ToAttr "d")))
+    | LiveHint (ids, hint) => Some (with_deps ids (new_binding g id hint (ToAttr "title")))
 
 := live_class_value \* m. (h : graph m) (pairs : list (string * string)) (lives : list (live m)) : string =
     live_attr_pairs h pairs lives |> listm::fold (\ acc ((n, v) : string * string) => ? n = "class" ?> v |: acc) ""
@@ -415,14 +440,23 @@
     mounted { t ?| ops = op (root, i) :: t::ops; inputs = (i, root, f) :: t::inputs }
 
 := input_node \* m.
-    (g : graph m) (p : i32) (read : graph m -> string) (f : string -> graph m -> graph m) (s : mounted m)
+    (g : graph m) (p : i32) ((InputOf (name, look, read, f)) : input_view m) (s : mounted m)
     : mounted m
     =
     := id = next_id s
-    listen_input id (read g) f (with_binding (new_binding g id read ToValue) (with_node s p (Create (id, "input"))))
+    := opened = listm::fold with_pair (with_node s p (Create (id, field_tag look))) (named_attrs name look)
+    listen_input id (read g) f (with_binding (new_binding g id read ToValue) opened)
 
 := children \* m a. (go : i32 -> a -> mounted m -> mounted m) (opened : mounted m) (xs : list a) : mounted m =
     listm::fold (\ acc x => go (last_id opened) x acc) opened xs
+
+:= untouched (deps : row_deps) (written : option (list i32)) : bool =
+    ?= written ?|
+    | None => !-
+    | Some ws =>
+        ?= deps ?|
+        | EveryWrite => !-
+        | Reads ids => listm::fold (\ (miss : bool) (id : i32) => miss && (listm'::contains id ws = !-)) !+ ids
 
 :~ ^ mount_node \* m. (g : graph m) (p : i32) (n : node m) (s : mounted m) : mounted m =
     ?= n ?|
@@ -440,30 +474,51 @@
         listen_text (\ x => ListenWheel x) (next_id s) (\ w h => f (wheel_event_of w) h) (mount_node g p inner s)
     | EdgeNode (f, inner) =>
         listen_text (\ x => ListenEdge x) (next_id s) (\ w h => f (edge_event_of w) h) (mount_node g p inner s)
-    | InputNode (InputOf (read, f)) => input_node g p read f s
-    | EachNode rows => mount_node_rows g p rows s
+    | InputNode i => input_node g p i s
+    | EachNode (deps, rows) => mount_node_rows g p deps rows s
     | StreamNode (rows, ids, limit) => mount_stream_rows g p rows ids limit s
 
 :& :~ mount_nodes \* m. (g : graph m) (p : i32) (items : list (node m)) (s : mounted m) : mounted m =
     listm::fold (\ acc x => mount_node g p x acc) s items
 
 :& :~ mount_node_rows \* m.
-    (g : graph m) (p : i32) (rows : graph m -> list (string * (() -> node m))) (s : mounted m)
+    (g : graph m) (p : i32) (deps : row_deps) (rows : graph m -> list (string * (() -> node m))) (s : mounted m)
     : mounted m
     =
-    := sync = \ (_ : option (list i32)) (h : graph m) (entries : list row_entry) (ps : parts m) =>
-        sync_node_rows rows p h entries ps
+    := sync = \ (w : option (list i32)) (h : graph m) (entries : list row_entry) (ps : parts m) =>
+        ? untouched deps w ?> entries, ps, [], [] |: sync_node_rows rows p h entries ps
     := (entries, ps, born, _) = sync None g [] (parts_of s)
     with_lists (with_parts s ps) (Keyed (p, entries, sync) :: born)
+
+:& :~ appended_row \* m.
+    (g : graph m) (p : i32) ((acc, ps, born) : list row_entry * parts m * list (keyed m))
+    ((key, row) : string * (() -> node m))
+    : list row_entry * parts m * list (keyed m)
+    =
+    := k = key_of key
+    := made = mount_node g p (row ()) (mounted_of ps)
+    := root = parts_next ps
+    := after = with_op (SetAttr (root, key_attr (), key_text k)) (parts_of made)
+    (k, root, parts_next after) :: acc, after, listm::append born (lists_of made)
+
+:& :~ append_rows \* m.
+    (g : graph m) (p : i32) (entries : list row_entry) (tail : list (string * (() -> node m))) (ps : parts m)
+    : synced m
+    =
+    := known = entries |> listm::map (\ ((k, _, _) : row_entry) => key_text k, ()) |> dict::of_list
+    := fresh = first_per_key fst tail |> kept_in_order (\ (key, _) => dict::has key known = !-)
+    := (made, out, born) = listm::fold (appended_row g p) ([], ps, []) fresh
+    listm::append entries (listm::rev made), out, born, []
 
 :& :~ sync_node_rows \* m.
     (rows : graph m -> list (string * (() -> node m))) (p : i32) (g : graph m) (entries : list row_entry) (ps : parts m)
     : synced m
     =
     := listed = rows g
-    ? same_keys (row_keys fst listed) entries
-    ?> entries, ps, [], []
-    |:
+    ?= tail_after listed entries ?|
+    | Some [] => entries, ps, [], []
+    | Some tail => append_rows g p entries tail ps
+    | None =>
         := items = first_per_key fst listed
         := keys = row_keys fst items
         := gone = gone_rows keys entries
@@ -503,8 +558,9 @@
     | [] => entries, ps, [], []
     | _ =>
         := keys = row_keys fst listed
-        := replaced = kept_in_order (\ ((k, _, _) : row_entry) => key_in k keys) entries
-        := survivors = kept_in_order (\ ((k, _, _) : row_entry) => key_in k keys = false) entries
+        := wanted = key_set keys
+        := replaced = kept_in_order (\ ((k, _, _) : row_entry) => dict::has (key_text k) wanted) entries
+        := survivors = kept_in_order (\ ((k, _, _) : row_entry) => dict::has (key_text k) wanted = !-) entries
         := over = ? limit > 0i32 ?> (listm::length survivors : i32) + (listm::length listed : i32) - limit |: 0i32
         := trimmed, remaining = split_rows over survivors
         := gone = listm::append replaced trimmed
@@ -529,12 +585,13 @@
 :& := mount_click \* m k. (g : graph m) (p : i32) (v : view m k) (s : mounted m) : mounted m =
     ?= v ?|
     | Clickable (f, inner) => listen (next_id s) f (mount g p inner s)
-    | Input (InputOf (read, f)) => input_node g p read f s
+    | Input i => input_node g p i s
     | Changed (f, inner) => mount_changed g p f inner s
     | KeyUp (f, inner) => mount_keyup g p f inner s
     | Wheel (f, inner) => mount_wheel g p f inner s
     | Edge (f, inner) => mount_edge g p f inner s
     | Static inner => mount_static g p inner s
+    | Headed (entries, inner) => mount g p inner (with_head entries s)
     | _ => mount_each g p v s
 
 :& := mount_changed \* m k.
@@ -673,7 +730,7 @@
     ?= k ?|
     | Keyed (p, rows, sync) =>
         ? in_rows gone p
-        ?> kept, ps, gone
+        ?> kept, forget_rows rows ps, listm::append gone rows
         |:
             := (now, out, born, dropped) = sync written g rows ps
             listm::fold (\ acc b => b :: acc) (Keyed (p, now, sync) :: kept) born, out, listm::append gone dropped
@@ -692,16 +749,17 @@
     }
 
 := settle \* m.
-    (g : graph m) (st : mounted m) (lists : list (keyed m)) ((parts p) : parts m)
+    (g : graph m) (st : mounted m) (lists : list (keyed m)) (gone : list row_entry) ((parts p) : parts m)
     : list dom_op * mounted m
     =
-    := (ops, kept) = listm::fold (\ acc b => refresh_one g b acc) ([], []) p::binds
+    := ids = gone_ids gone
+    := (ops, kept) = listm::fold (\ acc b => ? alive ids b ?> refresh_one g b acc |: acc) ([], []) p::binds
     listm::rev (listm::append ops p::ops), settled_with st kept lists (parts p)
 
 := refresh \* m. (g : graph m) (st : mounted m) : list dom_op * mounted m =
     := (mounted s) = st
-    := (kept, ps, _) = listm::fold (sync_list None g) ([], quiet (parts_of st), []) s::lists
-    settle g st kept ps
+    := (kept, ps, gone) = listm::fold (sync_list None g) ([], quiet (parts_of st), []) s::lists
+    settle g st kept gone ps
 
 := wanted \* m. (written : list i32) ((binding b) : binding m) : bool =
     ?= b::deps ?|
@@ -714,9 +772,10 @@
 
 := refresh_written \* m. (written : list i32) (g : graph m) (st : mounted m) : list dom_op * mounted m =
     := (mounted s) = st
-    := (lists, ps, _) = listm::fold (sync_list (Some written) g) ([], quiet (parts_of st), []) s::lists
+    := (lists, ps, gone) = listm::fold (sync_list (Some written) g) ([], quiet (parts_of st), []) s::lists
     := (parts p) = ps
-    := (ops, kept) = listm::fold (\ acc b => refresh_some written g b acc) ([], []) p::binds
+    := ids = gone_ids gone
+    := (ops, kept) = listm::fold (\ acc b => ? alive ids b ?> refresh_some written g b acc |: acc) ([], []) p::binds
     listm::rev (listm::append ops p::ops), settled_with st kept lists ps
 
 := first_op (ops : list dom_op) : option dom_op =
@@ -734,52 +793,62 @@
     | Listen _ => !+
     | _ => !-
 
-:= mount_counter (g : graph probe_model) : mounted probe_model = mount g 0i32 (counter_view ()) (start ())
+:= mount_counter (g : graph trial_model) : mounted trial_model = mount g 0i32 (counter_view ()) (start ())
+
+:= box_ops () : list dom_op =
+    := look : field_look = { kind = Lines 2i32; hint = "say more"; limit = 80i32 }
+    ops_of (mount (trial_graph ()) 0i32 (text_input look (label_signal ())) (start ()))
+
+///> rust
+///> typescript
+:# a_text_box_mounts_as_a_textarea_with_its_attributes =
+    (first_op (box_ops ()), listm::length (listm'::filter is_attr (box_ops ())))
+    |> _assert_eq (Some (Create (1i32, "textarea")), 3i32)
 
 ///> rust
 ///> typescript
 :# a_mount_emits_each_node_once_with_its_attributes =
-    := ops = ops_of (mount_counter (probe_graph ()))
+    := ops = ops_of (mount_counter (trial_graph ()))
     (listm::length ops, first_op ops, listm::length (listm'::filter is_attr ops))
     |> _assert_eq (23i32, Some (Create (1i32, "div")), 3i32)
 
-:= bump (g : graph probe_model) : graph probe_model = set g (a_signal ()) (get g (a_signal ()) + 1i32)
+:= bump (g : graph trial_model) : graph trial_model = set g (a_signal ()) (get g (a_signal ()) + 1i32)
 
-:= clicker_view () : view probe_model flow =
+:= clicker_view () : view trial_model flow =
     el (Basic DivTag) [] [
         el (Basic ParaTag) [] [ bound (a_signal ()) sm'::show; on_click bump (el (Basic SpanTag) [] [ text "+" ]) ]
     ]
 
-:= clicker_mounted (g : graph probe_model) : mounted probe_model = mount g 0i32 (clicker_view ()) (start ())
+:= clicker_mounted (g : graph trial_model) : mounted trial_model = mount g 0i32 (clicker_view ()) (start ())
 
-:= click_patch (g : graph probe_model) (m : mounted probe_model) : list dom_op = fst (refresh (click g m 0i32) m)
+:= click_patch (g : graph trial_model) (m : mounted trial_model) : list dom_op = fst (refresh (click g m 0i32) m)
 
-:= clicked (g : graph probe_model) : list dom_op * list dom_op =
+:= clicked (g : graph trial_model) : list dom_op * list dom_op =
     := m = clicker_mounted g
     listm'::filter is_listen (ops_of m), click_patch g m
 
 ///> rust
 ///> typescript
 :# a_click_runs_its_handler_and_patches_the_bound_text_in_place =
-    clicked (probe_graph ()) |> _assert_eq ([ Listen (4i32, 0i32) ], [ SetText (3i32, "1") ])
+    clicked (trial_graph ()) |> _assert_eq ([ Listen (4i32, 0i32) ], [ SetText (3i32, "1") ])
 
-:= echo_view () : view probe_model flow =
+:= echo_view () : view trial_model flow =
     el (Basic DivTag) [] [ el (Basic ParaTag) [] [ input_of (label_signal ()); bound (label_signal ()) id ] ]
 
-:= typed (g : graph probe_model) : list dom_op =
+:= typed (g : graph trial_model) : list dom_op =
     := m = mount g 0i32 (echo_view ()) (start ())
     fst (refresh (type_in g m 0i32 "hi") m)
 
 ///> rust
 ///> typescript
 :# typing_into_an_input_patches_its_value_and_the_bound_text =
-    typed (probe_graph ()) |> _assert_eq [ SetText (4i32, "hi"); SetValue (3i32, "hi") ]
+    typed (trial_graph ()) |> _assert_eq [ SetText (4i32, "hi"); SetValue (3i32, "hi") ]
 
 ///> rust
 ///> typescript
 :# a_set_patches_only_the_changed_text_node =
-    := g = set (probe_graph ()) (label_signal ()) "x"
-    := (_, m) = refresh g (mount_counter (probe_graph ()))
+    := g = set (trial_graph ()) (label_signal ()) "x"
+    := (_, m) = refresh g (mount_counter (trial_graph ()))
     refresh (set g (a_signal ()) 7i32) m |> fst |> _assert_eq [ SetText (4i32, "7") ]
 
 := keyed_patches () : list dom_op * list dom_op =
@@ -824,22 +893,72 @@
 :# a_key_inserted_mid_list_goes_before_its_next_row_and_a_reorder_moves_only_rows_off_the_lis =
     keyed_moves ()
     |> _assert_eq (
-        listm::append (c_row_ops ()) [ InsertBefore (2i32, 9i32, 3i32) ],
-        [ InsertBefore (2i32, 3i32, 9i32) ]
+        listm::append (c_row_ops ()) [ InsertBefore (2i32, 9i32, 6i32) ],
+        [ InsertBefore (2i32, 9i32, 3i32) ]
     )
 
 := reversed_moves () : list dom_op =
     := three = mount (rows_graph [ "a"; "b"; "c" ]) 0i32 (ledger_rows ()) (start ())
     fst (refresh (rows_graph [ "c"; "b"; "a" ]) three)
 
+:= minus_node (id : i32) (order : list i32) : list i32 = order |> listm'::filter \ x => x <> id
+
+:~ ^ placed_before (id : i32) (anchor : i32) (order : list i32) : list i32 =
+    ?= order ?|
+    | x :: rest => ? x = anchor ?> id :: x :: rest |: x :: placed_before id anchor rest
+    | [] => [ id ]
+
+:= replayed (parent : i32) (order : list i32) (op : dom_op) : list i32 =
+    ?= op ?|
+    | Append (p, id) => ? p = parent ?> listm::append (minus_node id order) [ id ] |: order
+    | InsertBefore (p, id, anchor) => ? p = parent ?> placed_before id anchor (minus_node id order) |: order
+    | Remove (id, _) => minus_node id order
+    | _ => order
+
+:= named (ops : list dom_op) (id : i32) : string =
+    ("?", ops) ||> listm::fold \ found (op : dom_op) =>
+        ?= op ?| | SetAttr (node, name, key) ?& node = id && name = key_attr () => key | _ => found
+
+:= row_order (before : list string) (after : list string) : list string =
+    := m = mount (rows_graph before) 0i32 (ledger_rows ()) (start ())
+    := changed, _ = refresh (rows_graph after) m
+    := ops = listm::append (ops_of m) changed
+    ops |> listm::fold (replayed 2i32) [] |> listm::map (named ops)
+
+///> rust
+///> typescript
+:# the_rows_end_up_in_the_order_of_the_new_list =
+    := cases = [
+        [ "a"; "b"; "c" ], [ "a"; "b"; "c"; "d"; "e" ]
+        [], [ "a"; "b" ]
+        [ "a"; "b"; "c" ], [ "c"; "b"; "a" ]
+        [ "a"; "b"; "c" ], [ "b"; "d"; "a" ]
+        [ "a"; "b" ], [ "a"; "c"; "b" ]
+        [ "a"; "b"; "c" ], []
+        [ "a"; "b"; "c"; "d" ], [ "d"; "b" ]
+        [ "a"; "b" ], [ "a"; "b"; "a"; "c" ]
+    ]
+    cases
+    |> listm::map (\ (before, after) => row_order before after)
+    |> _assert_eq [
+        [ "a"; "b"; "c"; "d"; "e" ]
+        [ "a"; "b" ]
+        [ "c"; "b"; "a" ]
+        [ "b"; "d"; "a" ]
+        [ "a"; "c"; "b" ]
+        []
+        [ "d"; "b" ]
+        [ "a"; "b"; "c" ]
+    ]
+
 ///> rust
 ///> typescript
 :# a_reversed_list_moves_all_but_one_row =
-    reversed_moves () |> _assert_eq [ InsertBefore (2i32, 6i32, 9i32); InsertBefore (2i32, 3i32, 6i32) ]
+    reversed_moves () |> _assert_eq [ InsertBefore (2i32, 6i32, 3i32); InsertBefore (2i32, 9i32, 6i32) ]
 
-:= relabel_change (e : change_event) (g : graph probe_model) : graph probe_model = set g (label_signal ()) e::value
+:= relabel_change (e : change_event) (g : graph trial_model) : graph trial_model = set g (label_signal ()) e::value
 
-:= relabel_key (e : key_event) (g : graph probe_model) : graph probe_model =
+:= relabel_key (e : key_event) (g : graph trial_model) : graph trial_model =
     := text =
         ?= e::key ?|
         | Enter => ? e::shift ?> "shift-enter" |: "enter"
@@ -847,10 +966,10 @@
         | _ => "other"
     set g (label_signal ()) text
 
-:= ab_chooser () : view probe_model phrasing =
+:= ab_chooser () : view trial_model phrasing =
     el (control SelectTag) [] [ el (control OptionTag) [] [ text "a" ]; el (control OptionTag) [] [ text "b" ] ]
 
-:= picker_view () : view probe_model flow =
+:= picker_view () : view trial_model flow =
     el (Basic DivTag) [] [
         el (Basic ParaTag) [] [
             on_change relabel_change (ab_chooser ())
@@ -863,45 +982,53 @@
 
 := is_wheel_listen (op : dom_op) : bool = ?= op ?| | ListenWheel _ => !+ | _ => !-
 
-:= scroll_label (e : wheel_event) (g : graph probe_model) : graph probe_model = set g (label_signal ()) (sm'::obj_to_string e::step)
+:= scroll_label (e : wheel_event) (g : graph trial_model) : graph trial_model =
+    set g (label_signal ()) (sm'::obj_to_string e::step)
 
-:= wheel_view () : view probe_model flow = el (Basic DivTag) [] [ on_wheel scroll_label (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
+:= wheel_view () : view trial_model flow =
+    el (Basic DivTag) [] [ on_wheel scroll_label (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
 
-:= wheeled (g : graph probe_model) : list dom_op * list dom_op * list dom_op =
+:= wheeled (g : graph trial_model) : list dom_op * list dom_op * list dom_op =
     := st = mount g 0i32 (wheel_view ()) (start ())
-    listm'::filter is_wheel_listen (ops_of st), fst (refresh (type_in g st 0i32 "-1") st), fst (refresh (type_in g st 0i32 "1") st)
+    listm'::filter is_wheel_listen (ops_of st),
+    fst (refresh (type_in g st 0i32 "-1") st),
+    fst (refresh (type_in g st 0i32 "1") st)
 
 := is_edge_listen (op : dom_op) : bool = ?= op ?| | ListenEdge _ => !+ | _ => !-
 
-:= edge_label (e : edge_event) (g : graph probe_model) : graph probe_model = set g (label_signal ()) (sm'::obj_to_string e::side)
+:= edge_label (e : edge_event) (g : graph trial_model) : graph trial_model =
+    set g (label_signal ()) (sm'::obj_to_string e::side)
 
-:= edge_view () : view probe_model flow = el (Basic DivTag) [] [ on_edge edge_label (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
+:= edge_view () : view trial_model flow =
+    el (Basic DivTag) [] [ on_edge edge_label (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
 
-:= edged (g : graph probe_model) : list dom_op * list dom_op * list dom_op =
+:= edged (g : graph trial_model) : list dom_op * list dom_op * list dom_op =
     := st = mount g 0i32 (edge_view ()) (start ())
-    listm'::filter is_edge_listen (ops_of st), fst (refresh (type_in g st 0i32 "-1") st), fst (refresh (type_in g st 0i32 "1") st)
+    listm'::filter is_edge_listen (ops_of st),
+    fst (refresh (type_in g st 0i32 "-1") st),
+    fst (refresh (type_in g st 0i32 "1") st)
 
-:= picker_mounted (g : graph probe_model) : mounted probe_model = mount g 0i32 (picker_view ()) (start ())
+:= picker_mounted (g : graph trial_model) : mounted trial_model = mount g 0i32 (picker_view ()) (start ())
 
-:= typed_patch (g : graph probe_model) (i : i32) (wire : string) : list dom_op =
+:= typed_patch (g : graph trial_model) (i : i32) (wire : string) : list dom_op =
     fst (refresh (type_in g (picker_mounted g) i wire) (picker_mounted g))
 
-:= picked (g : graph probe_model) : list dom_op * list dom_op =
+:= picked (g : graph trial_model) : list dom_op * list dom_op =
     listm'::filter is_text_listen (ops_of (picker_mounted g)), typed_patch g 0i32 "0:b"
 
-:= keyed_up (g : graph probe_model) : list dom_op * list dom_op =
+:= keyed_up (g : graph trial_model) : list dom_op * list dom_op =
     typed_patch g 2i32 "000:Enter", typed_patch g 2i32 "100:Enter"
 
 ///> rust
 ///> typescript
 :# a_select_change_delivers_a_typed_payload_to_the_handler =
-    picked (probe_graph ())
+    picked (trial_graph ())
     |> _assert_eq ([ ListenChange (3i32, 0i32); ListenKey (8i32, 2i32) ], [ SetText (9i32, "b"); SetValue (8i32, "b") ])
 
 ///> rust
 ///> typescript
 :# a_keyup_delivers_a_typed_payload_to_the_handler =
-    keyed_up (probe_graph ())
+    keyed_up (trial_graph ())
     |> _assert_eq (
         [ SetText (9i32, "enter"); SetValue (8i32, "enter") ],
         [ SetText (9i32, "shift-enter"); SetValue (8i32, "shift-enter") ]
@@ -910,12 +1037,14 @@
 ///> rust
 ///> typescript
 :# a_wheel_delivers_the_sign_of_its_step_to_the_handler =
-    wheeled (probe_graph ()) |> _assert_eq ([ ListenWheel (2i32, 0i32) ], [ SetText (3i32, "-1") ], [ SetText (3i32, "1") ])
+    wheeled (trial_graph ())
+    |> _assert_eq ([ ListenWheel (2i32, 0i32) ], [ SetText (3i32, "-1") ], [ SetText (3i32, "1") ])
 
 ///> rust
 ///> typescript
 :# an_edge_delivers_its_side_to_the_handler =
-    edged (probe_graph ()) |> _assert_eq ([ ListenEdge (2i32, 0i32) ], [ SetText (3i32, "-1") ], [ SetText (3i32, "1") ])
+    edged (trial_graph ())
+    |> _assert_eq ([ ListenEdge (2i32, 0i32) ], [ SetText (3i32, "-1") ], [ SetText (3i32, "1") ])
 
 :== group = string * list string
 
@@ -945,7 +1074,7 @@
 := span_three_ops () : list dom_op =
     [
         Create (10i32, "span")
-        Append (5i32, 10i32)
+        Append (2i32, 10i32)
         CreateText (11i32, "3")
         Append (10i32, 11i32)
         SetAttr (10i32, "data-key", "3")
@@ -954,7 +1083,7 @@
 ///> rust
 ///> typescript
 :# an_inner_keyed_list_patches_in_place_and_disappears_with_its_row =
-    nested_patches () |> _assert_eq (Remove (6i32, 8i32) :: span_three_ops (), [ Remove (5i32, 10i32) ])
+    nested_patches () |> _assert_eq (Remove (5i32, 7i32) :: span_three_ops (), [ Remove (2i32, 7i32) ])
 
 := is_create (op : dom_op) : bool =
     ?= op ?|
@@ -989,7 +1118,7 @@
     listm::length (listm'::filter is_create ops), template_creates ops, listm::length (listm'::filter is_clone ops),
     listm::length (listm'::filter (\ op => ?= op ?| | DefineTemplate _ => !+ | _ => !-) ops)
 
-:= plain_dotted () : view probe_model flow =
+:= plain_dotted () : view trial_model flow =
     el (Basic ParaTag) [] [
         text "a"
         el (Basic SpanTag) [ Class "sep" ] [ text "·" ]
@@ -998,10 +1127,10 @@
         text "b"
     ]
 
-:= creates_mounted \* k. (v : view probe_model k) : i32 * i32 * i32 * i32 =
-    creates_of (ops_of (mount (probe_graph ()) 0i32 v (start ())))
+:= creates_mounted \* k. (v : view trial_model k) : i32 * i32 * i32 * i32 =
+    creates_of (ops_of (mount (trial_graph ()) 0i32 v (start ())))
 
-:= dotted_plan () : list dom_op = hydrate_plan (mount (probe_graph ()) 0i32 (dotted ()) (start ()))
+:= dotted_plan () : list dom_op = hydrate_plan (mount (trial_graph ()) 0i32 (dotted ()) (start ()))
 
 ///> rust
 ///> typescript
@@ -1020,13 +1149,13 @@
     (count_where is_create (dotted_plan ()), count_where is_claim (dotted_plan ()), creates_of (dotted_plan ()))
     |> _assert_eq (0i32, 6i32, (0i32, 2i32, 0i32, 1i32))
 
-:= hydration_counts (m : mounted probe_model) : i32 * i32 * i32 * i32 =
+:= hydration_counts (m : mounted trial_model) : i32 * i32 * i32 * i32 =
     := plan = hydrate_plan m
     count_where is_create plan, count_where is_attr plan, count_where is_claim plan, count_where is_create (ops_of m)
 
-:= counter_plan () : list dom_op = hydrate_plan (mount_counter (probe_graph ()))
+:= counter_plan () : list dom_op = hydrate_plan (mount_counter (trial_graph ()))
 
-:= counter_counts () : i32 * i32 * i32 * i32 = hydration_counts (mount_counter (probe_graph ()))
+:= counter_counts () : i32 * i32 * i32 * i32 = hydration_counts (mount_counter (trial_graph ()))
 
 := first_claim () : option dom_op = Some (ClaimElement (0i32, 0i32, 1i32, "div"))
 
@@ -1056,14 +1185,14 @@
 
 := is_data_key (op : dom_op) : bool = ?= op ?| | SetAttr (_, name, _) ?& name = key_attr () => !+ | _ => !-
 
-:= ab_data_keys () : list dom_op = [ SetAttr (3i32, "data-key", "b"); SetAttr (6i32, "data-key", "a") ]
+:= ab_data_keys () : list dom_op = [ SetAttr (3i32, "data-key", "a"); SetAttr (6i32, "data-key", "b") ]
 
 ///> rust
 ///> typescript
 :# keyed_rows_claim_by_their_data_key =
     hydrate_plan (ab_rows ())
     |> listm'::filter is_keyed_claim
-    |> _assert_eq [ ClaimKeyed (2i32, "b", 3i32, "tr"); ClaimKeyed (2i32, "a", 6i32, "tr") ]
+    |> _assert_eq [ ClaimKeyed (2i32, "a", 3i32, "tr"); ClaimKeyed (2i32, "b", 6i32, "tr") ]
 
 ///> rust
 ///> typescript
@@ -1080,7 +1209,7 @@
 ///> rust
 ///> typescript
 :# hydration_keeps_listeners_and_a_click_still_patches =
-    := g = probe_graph ()
+    := g = trial_graph ()
     := m = clicker_mounted g
     (listm'::filter is_listen (hydrate_plan m), click_patch g m)
     |> _assert_eq ([ Listen (4i32, 0i32) ], [ SetText (3i32, "1") ])
@@ -1145,22 +1274,22 @@
     (count_where is_row_create (aba_ops ()), aba_ops () |> listm'::filter is_data_key)
     |> _assert_eq (2i32, ab_data_keys ())
 
-:= save_attrs (g : graph probe_model) : list dom_op =
+:= save_attrs (g : graph trial_model) : list dom_op =
     ops_of (mount g 0i32 (save_button ()) (start ())) |> listm'::filter is_attr
 
 ///> rust
 :# an_empty_label_mounts_the_button_muted_and_disabled =
-    save_attrs (probe_graph ()) |> _assert_eq [ SetAttr (1i32, "class", "save muted"); SetAttr (1i32, "disabled", "") ]
+    save_attrs (trial_graph ()) |> _assert_eq [ SetAttr (1i32, "class", "save muted"); SetAttr (1i32, "disabled", "") ]
 
 ///> rust
 :# a_set_label_mounts_the_button_plain_and_enabled =
-    save_attrs (set (probe_graph ()) (label_signal ()) "x") |> _assert_eq [ SetAttr (1i32, "class", "save") ]
+    save_attrs (set (trial_graph ()) (label_signal ()) "x") |> _assert_eq [ SetAttr (1i32, "class", "save") ]
 
-:= relabeled (label : string) (m : mounted probe_model) : list dom_op * mounted probe_model =
-    refresh (set (probe_graph ()) (label_signal ()) label) m
+:= relabeled (label : string) (m : mounted trial_model) : list dom_op * mounted trial_model =
+    refresh (set (trial_graph ()) (label_signal ()) label) m
 
-:= typed_save () : list dom_op * mounted probe_model =
-    relabeled "x" (mount (probe_graph ()) 0i32 (save_button ()) (start ()))
+:= typed_save () : list dom_op * mounted trial_model =
+    relabeled "x" (mount (trial_graph ()) 0i32 (save_button ()) (start ()))
 
 := has_op (op : dom_op) (ops : list dom_op) : bool = listm'::contains op ops
 
@@ -1311,11 +1440,46 @@
 :# a_stream_appends_trims_to_its_limit_skips_unrelated_writes_and_moves_a_replaced_key_last =
     stream_cases () |> _assert_eq ([ "b"; "c"; "d" ], [ "b"; "c"; "d" ], [ "b"; "d"; "c" ])
 
+:= suffixed (g : graph feed_model) : list string =
+    := n = sm'::obj_to_string (get g (other_signal ()))
+    listm::map (\ (t : string) => t ++# n) (get g (feed_signal ()))
+
+:= deps_view () : view feed_model flow =
+    el (Basic DivTag) [] [
+        each_on (ids_of (feed_signal ())) suffixed id \ (t : string) => el (Basic ParaTag) [] [ text t ]
+    ]
+
+:= deps_cases () : list string * list string =
+    := g0 = empty { feed = [ "a" ]; other = 0i32 }
+    := m0 = mount g0 0i32 (deps_view ()) (start ())
+    := g1, m1 = pushed g0 m0 (\ g => set g (other_signal ()) 1i32)
+    := _, m2 = pushed g1 m1 (\ g => set g (feed_signal ()) [ "b" ])
+    stream_keys m1, stream_keys m2
+
+///> rust
+///> typescript
+:# a_list_with_declared_deps_skips_a_write_to_another_signal_and_resyncs_on_its_own =
+    deps_cases () |> _assert_eq ([ "a0" ], [ "b1" ])
+
+///> rust
+///> typescript
+:# a_fixed_list_skips_every_write_and_an_every_write_list_never_skips =
+    (
+        untouched (Reads []) (Some [ 3i32 ]),
+        untouched (Reads [ 1i32 ]) (Some [ 3i32 ]),
+        untouched (Reads [ 3i32 ]) (Some [ 3i32 ]),
+        untouched EveryWrite (Some [ 3i32 ]),
+        untouched (Reads []) None
+    )
+    |> _assert_eq (!+, !+, !-, !-, !-)
+
 :~ numbered_keys (n : i32) (acc : list string) : list string =
     ? n <= 0i32 ?> acc |: numbered_keys (n - 1i32) (("k" ++# sm'::obj_to_string n) :: acc)
 
 := wide_feed_view () : view feed_model flow =
-    el (Basic DivTag) [] [ stream_of (feed_signal ()) id (\ (t : string) => el (Basic ParaTag) [] [ text t ]) 100000i32 ]
+    el (Basic DivTag) [] [
+        stream_of (feed_signal ()) id (\ (t : string) => el (Basic ParaTag) [] [ text t ]) 100000i32
+    ]
 
 := append_ops (n : i32) : i32 =
     := g0 = empty { feed = numbered_keys n []; other = 0i32 }
@@ -1330,7 +1494,10 @@
     := few = append_ops 5i32
     (few > 0i32, append_ops 400i32 = few) |> _assert_eq (!+, !+)
 
-:~ ^ numbered (n : i32) (acc : list string) : list string = ? n <= 0i32 ?> acc |: numbered (n - 1i32) (sm'::obj_to_string n :: acc)
+:~ ^ numbered (n : i32) (acc : list string) : list string =
+    ? n <= 0i32
+    ?> acc
+    |: numbered (n - 1i32) (sm'::obj_to_string n :: acc)
 
 :~ served_rows (html : string) : i32 = (sm'::split_list "<tr data-key=" html |> listm::length) - 1i32
 
@@ -1339,12 +1506,97 @@
 :# a_list_sized_at_runtime_renders_and_mounts_the_same_row_count =
     := ~n = 25i32
     := served = rendered_text (rows_graph (numbered n [])) (ledger_rows ()) |> served_rows
-    := mounted = mount (rows_graph (numbered n [])) 0i32 (ledger_rows ()) (start ()) |> ops_of |> count_where is_data_key
+    := mounted =
+        mount (rows_graph (numbered n [])) 0i32 (ledger_rows ()) (start ()) |> ops_of |> count_where is_data_key
     (served, mounted, n) |> _assert_eq (25i32, 25i32, 25i32)
 
 ///> rust
 ///> typescript
 :# render_and_hydrate_read_one_key_attribute_name =
     := html = rendered_text (rows_graph [ "a" ]) (ledger_rows ())
-    := names = ops_of (ab_rows ()) |> listm'::filter is_data_key |> listm::map (\ op => ?= op ?| SetAttr (_, name, _) => name | _ => "")
+    := names =
+        ops_of (ab_rows ())
+        |> listm'::filter is_data_key
+        |> listm::map \ op =>
+            ?= op ?|
+            | SetAttr (_, name, _) => name
+            | _ => ""
     (sm'::contains (key_attr () ++# "=\"a\"") html, names) |> _assert_eq (!+, [ key_attr (); key_attr () ])
+
+:= headed_status () : view trial_model flow =
+    headed [ ui_head::Title "Status"; ui_head::Meta ("description", "all items") ] (
+        el (Basic DivTag) [] [ headed [ ui_head::Title "Status - node-a" ] (el (Basic ParaTag) [] [ text "a" ]) ]
+    )
+
+:= head_ops_only (ops : list dom_op) : list dom_op =
+    ops
+    |> listm'::filter \ (op : dom_op) =>
+        ?= op ?|
+        | SetTitle _ => !+
+        | SetMeta _ => !+
+        | _ => !-
+
+///> rust
+:# mounting_a_headed_view_sets_the_title_and_meta_outer_first_so_the_inner_title_lands_last =
+    head_ops_only (ops_of (mount (trial_graph ()) 0i32 (headed_status ()) (start ())))
+    |> _assert_eq [ SetTitle "Status"; SetMeta ("description", "all items"); SetTitle "Status - node-a" ]
+
+///> rust
+:# a_headed_view_mounts_the_same_nodes_as_its_inner_view =
+    := plain = el (Basic ParaTag) [] [ text "a" ] : view trial_model flow
+    := nodes (v : view trial_model flow) =
+        ops_of (mount (trial_graph ()) 0i32 v (start ()))
+        |> listm'::filter \ (op : dom_op) =>
+            ?= op ?|
+            | SetTitle _ => !-
+            | SetMeta _ => !-
+            | _ => !+
+    nodes (headed [ ui_head::Title "x" ] plain) |> _assert_eq (nodes plain)
+
+:= drawn_view () : view trial_model phrasing =
+    := draw = \ (h : graph trial_model) => get h (label_signal ())
+    el (graphic SvgTag) [] [ el_with (graphic PathTag) [] [ DrawnOn (ids_of (label_signal ()), draw) ] [] ]
+
+///> rust
+///> typescript
+:# a_changed_shape_patches_only_the_path_text =
+    := m = mount (set (trial_graph ()) (label_signal ()) "M0 0") 0i32 (drawn_view ()) (start ())
+    := next = set (trial_graph ()) (label_signal ()) "M1 1"
+    (fst (refresh next m), fst (refresh_written [] next m))
+    |> _assert_eq ([ SetAttr (2i32, "d", "M1 1") ], [])
+
+:= hinted_view () : view trial_model phrasing =
+    := hint = \ (h : graph trial_model) => get h (label_signal ())
+    el_with (Basic SpanTag) [] [ HintOn (ids_of (label_signal ()), hint) ] [ text "x" ]
+
+///> rust
+///> typescript
+:# a_changed_hint_patches_only_the_title =
+    := m = mount (set (trial_graph ()) (label_signal ()) "one") 0i32 (hinted_view ()) (start ())
+    := next = set (trial_graph ()) (label_signal ()) "two"
+    fst (refresh next m) |> _assert_eq [ SetAttr (1i32, "title", "two") ]
+
+:= nested_rows () : view rows_model flow =
+    el (Basic DivTag) [] [
+        each (items_signal ()) id \(a : string) =>
+            el (Basic DivTag) [] [
+                each (items_signal ()) id \(b : string) =>
+                    el (Basic DivTag) [] [ each (items_signal ()) id \(c : string) => el (Basic ParaTag) [] [ text c ] ]
+            ]
+    ]
+
+:~ ^ repeated (n : i32) (xs : list (list string)) (acc : list (list string)) : list (list string) =
+    ? n <= 0i32 ?> acc |: repeated (n - 1i32) xs (listm::append xs acc)
+
+:= regions_after (steps : list (list string)) : i32 =
+    := first = mount (rows_graph [ "a" ]) 0i32 (nested_rows ()) (start ())
+    := last = (first, steps) ||> listm::fold \ (m : mounted rows_model) (items : list string) => snd (refresh (rows_graph items) m)
+    listm::length (lists_of last)
+
+:= regions_fresh (items : list string) : i32 = listm::length (lists_of (mount (rows_graph items) 0i32 (nested_rows ()) (start ())))
+
+///> rust
+:# refreshes_keep_one_region_per_mounted_each_while_nested_rows_come_and_go =
+    := cycle = [ [ "a"; "b" ]; [ "b" ]; [ "b"; "c" ]; [ "c" ] ]
+    (regions_fresh [ "a"; "b" ], regions_fresh [ "c" ], regions_after [ [ "a"; "b" ] ], regions_after cycle, regions_after (repeated 40i32 cycle []))
+    |> _assert_eq (7i32, 3i32, 7i32, 3i32, 3i32)

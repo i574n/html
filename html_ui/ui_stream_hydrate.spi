@@ -1,0 +1,28 @@
+///- --package .
+:# ui_stream_hydrate static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+:< ui_suspense
+:< ui_stream
+:< ui_dom_web
+
+:= half_streamed () : string =
+    := shell = rendered_text (news_graph (waiting ()) (waiting ())) (news_page ())
+    filled_in shell (right_boundary ()) (news_graph (waiting ()) (arrived "second"))
+
+:= taken_over () : i32 * i32 * i32 =
+    := g = news_graph (waiting ()) (arrived "second")
+    := t = new_table (ssr_root (half_streamed ()))
+    := s, found = hydrate_checked g (mount g 0i32 (news_page ()) (start ())) t
+    := built = creates ()
+    on_dom_push s (\ h => set h (left_signal ()) (arrived "first"))
+    (listm::length found : i32), built, creates ()
+
+///> rust
+///> typescript
+:# a_half_streamed_page_is_taken_over_as_it_is_and_a_late_piece_builds_only_itself =
+    taken_over () |> _assert_eq (0i32, 0i32, 2i32)

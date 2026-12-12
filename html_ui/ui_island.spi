@@ -68,6 +68,8 @@
     | ClaimKeyed (_, _, i, _) => Some i
     | CloneTemplate (_, _, i) => Some i
     | RemoveAttr (i, _) => Some i
+    | SetTitle _ => None
+    | SetMeta _ => None
     | DefineTemplate _ => None
 
 := parent_link (op : dom_op) : option (i32 * i32) =
@@ -122,7 +124,10 @@
         | Some i => dict::set_has i inside || (is_claim op && dict::set_has i ups)
         | None => !+)
 
-:= hydrate_islands \* m. (g : graph m) (st : mounted m) (t : dom_table) (roots : list i32) : app_state m * list hydration_mismatch =
+:= hydrate_islands \* m.
+    (g : graph m) (st : mounted m) (t : dom_table) (roots : list i32)
+    : app_state m * list hydration_mismatch
+    =
     := s = new_state g st t
     := ops = island_hydrate_plan roots (hydrate_plan st)
     := found = hydrate_all t ops
@@ -168,11 +173,11 @@
 :# a_page_with_no_island_roots_hydrates_nothing =
     island_plan [] (two_island_page ()) |> _assert_eq ([] : list dom_op)
 
-:= island_page () : view probe_model flow =
+:= island_page () : view trial_model flow =
     el (Basic DivTag) [] [ el (Basic ParaTag) [] [ text "static" ]; clicker_view () ]
 
 := island_hydrated () : i32 * i32 * string * i32 =
-    := g = probe_graph ()
+    := g = trial_graph ()
     := v = island_page ()
     := st = mount g 0i32 v (start ())
     := client = new_table (ssr_root (rendered_text g v))
@@ -183,6 +188,6 @@
 
 ///> rust
 :# only_the_island_subtree_and_its_ancestor_claims_hydrate_and_its_click_patches_with_zero_creates =
-    := full = listm::length (hydrate_plan (mount (probe_graph ()) 0i32 (island_page ()) (start ()))) : i32
+    := full = listm::length (hydrate_plan (mount (trial_graph ()) 0i32 (island_page ()) (start ()))) : i32
     := misses, made, shown, kept = island_hydrated ()
     (misses, made, shown, kept < full) |> _assert_eq (0i32, 0i32, "1", !+)

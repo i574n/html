@@ -2,4 +2,5 @@ packageDir = '../deps/spiral/lib'
 packages = ['|core-', 'spiral-']
 modules = '''
 ui_bench
+wasm_size
 '''

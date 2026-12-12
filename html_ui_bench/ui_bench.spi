@@ -38,28 +38,28 @@
     | WithinRange :: i64 -> row_verdict
     | Loss :: i64 -> row_verdict
 
-:~ range_lo (m : measurement) : i64 = m.mean_cms - m.stddev_cms
+:~ range_lo (m : measurement) : i64 = m::mean_cms - m::stddev_cms
 
-:~ range_hi (m : measurement) : i64 = m.mean_cms + m.stddev_cms
+:~ range_hi (m : measurement) : i64 = m::mean_cms + m::stddev_cms
 
 :~ judge (r : row) : row_verdict =
-    := ours = r.ours.mean_cms
-    := lo = range_lo r.leptos
-    := hi = range_hi r.leptos
+    := ours = r::ours::mean_cms
+    := lo = range_lo r::leptos
+    := hi = range_hi r::leptos
     ? ours < lo
     ?> Better (lo - ours)
     |? ours <= hi
-    ?> WithinRange (r.leptos.mean_cms - ours)
+    ?> WithinRange (r::leptos::mean_cms - ours)
     |: Loss (ours - hi)
 
 :~ is_loss (v : row_verdict) : bool =
     ?= v ?|
-    | Loss _ => true
-    | Better _ => false
-    | WithinRange _ => false
+    | Loss _ => !+
+    | Better _ => !-
+    | WithinRange _ => !-
 
 :~ losses (rows : list row) : list benchmark =
-    rows |> listm'.filter (\ (r : row) => is_loss (judge r)) |> listm.map (\ (r : row) => r.operation)
+    rows |> listm'::filter (\ (r : row) => is_loss (judge r)) |> listm::map (\ (r : row) => r::operation)
 
 :~ operation_name (b : benchmark) : string =
     ?= b ?|
@@ -91,9 +91,9 @@
 
 :~ verdict_word (v : row_verdict) : string =
     ?= v ?|
-    | Better ms => "better by " ++# sm'.show ms ++# " hundredths of a ms"
-    | WithinRange ms => "within range, " ++# sm'.show ms ++# " hundredths of a ms vs leptos mean"
-    | Loss ms => "loss by " ++# sm'.show ms ++# " hundredths of a ms"
+    | Better ms => "better by " ++# sm'::show ms ++# " hundredths of a ms"
+    | WithinRange ms => "within range, " ++# sm'::show ms ++# " hundredths of a ms vs leptos mean"
+    | Loss ms => "loss by " ++# sm'::show ms ++# " hundredths of a ms"
 
 :~ ms (mean : i64) (sd : i64) : measurement = { mean_cms = mean * 100i64; stddev_cms = sd * 100i64 }
 
@@ -121,7 +121,7 @@
 :~ framework_of (name : string) : option framework =
     ? name = "vanilla"
     ?> Some Vanilla
-    |? sm'.starts_with "leptos" name
+    |? sm'::starts_with "leptos" name
     ?> Some Leptos
     |? name = "html_ui-hybrid"
     ?> Some (Ours Hybrid)
@@ -139,32 +139,31 @@
 
 :~ stat_of (o : op_stats) (b : benchmark) : option op_stat =
     ?= b ?|
-    | CreateThousand => Some o.create1k
-    | CreateTenThousand => Some o.create10k
-    | Append => Some o.append1k
-    | Replace => Some o.replace1k
-    | UpdateEveryTenth => Some o.update10th1k
-    | Select => Some o.select1k
-    | Swap => Some o.swap1k
-    | Remove => Some o.remove1k
-    | Clear => Some o.clear1k
+    | CreateThousand => Some o::create1k
+    | CreateTenThousand => Some o::create10k
+    | Append => Some o::append1k
+    | Replace => Some o::replace1k
+    | UpdateEveryTenth => Some o::update10th1k
+    | Select => Some o::select1k
+    | Swap => Some o::swap1k
+    | Remove => Some o::remove1k
+    | Clear => Some o::clear1k
     | Startup => None
     | Memory => None
 
 :~ measured (o : op_stats) (b : benchmark) : option measurement =
     ?= stat_of o b ?|
-    | Some st => ? st.ok ?> Some { mean_cms = centi st.mean; stddev_cms = centi st.sd } |: None
+    | Some st => ? st::ok ?> Some { mean_cms = centi st::mean; stddev_cms = centi st::sd } |: None
     | None => None
 
 :~ read_line (line : string) : option (framework * op_stats) =
     := tag = "BENCH-DONE "
-    ? sm'.starts_with tag line
-    ?>
-        := n : i32 = sm'.length tag
-        := rest = sm'.substring n ((sm'.length line : i32) - n) line
-        := d : done_line = json.decode rest
-        ?= framework_of d.impl ?|
-        | Some f => Some (f, d.ops)
+    ? sm'::starts_with tag line ?>
+        := n : i32 = sm'::length tag
+        := rest = sm'::substring n ((sm'::length line : i32) - n) line
+        := d : done_line = json::decode rest
+        ?= framework_of d::impl ?|
+        | Some f => Some (f, d::ops)
         | None => None
     |: None
 
@@ -273,7 +272,8 @@
     ++# ".13,\"ok\":true,\"crossings\":0},\"append1k\":{\"mean\":324.8,\"sd\":25.25,\"ok\":true,\"cr"
     ++# "ossings\":0},\"clear1k\":{\"mean\":42.2,\"sd\":7.7,\"ok\":true,\"crossings\":0}}}"
 
-:~ suite () : list benchmark = [ CreateThousand; Replace; UpdateEveryTenth; Select; Swap; Remove; CreateTenThousand; Append; Clear ]
+:~ suite () : list benchmark =
+    [ CreateThousand; Replace; UpdateEveryTenth; Select; Swap; Remove; CreateTenThousand; Append; Clear ]
 
 :| memory_phase =
     | AtLoad
@@ -301,34 +301,31 @@
     |: None
 
 :~ kb_after (key : string) (field : string) : option i64 =
-    ? sm'.starts_with key field
-    ?>
-        := n : i32 = sm'.length key
-        := box : kb_box = json.decode ("{\"kb\":" ++# sm'.substring n ((sm'.length field : i32) - n) field ++# "}")
-        Some (conv (box.kb + 0.5f64) : i64)
+    ? sm'::starts_with key field ?>
+        := n : i32 = sm'::length key
+        := box : kb_box = json::decode ("{\"kb\":" ++# sm'::substring n ((sm'::length field : i32) - n) field ++# "}")
+        Some (conv (box::kb + 0.5f64) : i64)
     |: None
 
 :~ read_memory (line : string) : option memory_sample =
-    ? sm'.starts_with "MEM-SAMPLE " line
-    ?>
-        := phase = phase_of (sm'.split_part line " " 1)
-        := anon = kb_after "anon_kb=" (sm'.split_part line " " 2)
-        := rss = kb_after "rss_kb=" (sm'.split_part line " " 3)
+    ? sm'::starts_with "MEM-SAMPLE " line ?>
+        := phase = phase_of (sm'::split_part line " " 1)
+        := anon = kb_after "anon_kb=" (sm'::split_part line " " 2)
+        := rss = kb_after "rss_kb=" (sm'::split_part line " " 3)
         ?= phase, anon, rss ?|
         | Some p, Some a, Some r => Some { phase = p; anon_kb = a; rss_kb = r }
         | _ => None
     |: None
 
-:~ retained (load : memory_sample) (after : memory_sample) : i64 = after.anon_kb - load.anon_kb
+:~ retained (load : memory_sample) (after : memory_sample) : i64 = after::anon_kb - load::anon_kb
 
 :~ read_startup (line : string) : option (framework * startup_stat) =
     := tag = "BENCH-DONE "
-    ? sm'.starts_with tag line
-    ?>
-        := n : i32 = sm'.length tag
-        := d : startup_line = json.decode (sm'.substring n ((sm'.length line : i32) - n) line)
-        ?= framework_of d.impl ?|
-        | Some f => Some (f, d.startup)
+    ? sm'::starts_with tag line ?>
+        := n : i32 = sm'::length tag
+        := d : startup_line = json::decode (sm'::substring n ((sm'::length line : i32) - n) line)
+        ?= framework_of d::impl ?|
+        | Some f => Some (f, d::startup)
         | None => None
     |: None
 
@@ -344,64 +341,70 @@
 
 :~ add_row (ours : string) (leptos : string) (vanilla : string) (acc : list row) (b : benchmark) : list row =
     ?= row_from b ours leptos vanilla ?|
-    | Some r => listm.append acc [ r ]
+    | Some r => listm::append acc [ r ]
     | None => acc
 
-:~ rows_from (ours : string) (leptos : string) (vanilla : string) : list row = suite () |> listm.fold (add_row ours leptos vanilla) []
+:~ rows_from (ours : string) (leptos : string) (vanilla : string) : list row =
+    suite () |> listm::fold (add_row ours leptos vanilla) []
 
 ///> rust
 :# a_row_faster_than_the_leptos_range_is_better =
-    testing.expect (judge (select_row ()) = Better 1500i64) "ours 10 beats leptos low edge 25"
-    testing.expect (is_loss (judge (select_row ())) = false) "better than the range is a pass"
+    testing::expect (judge (select_row ()) = Better 1500i64) "ours 10 beats leptos low edge 25"
+    testing::expect (is_loss (judge (select_row ())) = !-) "better than the range is a pass"
 
 ///> rust
 :# a_row_inside_the_leptos_range_passes =
-    testing.expect (judge (swap_row ()) = WithinRange (0i64 - 200i64)) "ours 52 is inside leptos 45..55"
-    testing.expect (is_loss (judge (swap_row ())) = false) "inside the range is a pass"
+    testing::expect (judge (swap_row ()) = WithinRange (0i64 - 200i64)) "ours 52 is inside leptos 45..55"
+    testing::expect (is_loss (judge (swap_row ())) = !-) "inside the range is a pass"
 
 ///> rust
 :# a_slower_row_is_a_loss =
-    testing.expect (judge (create_row ()) = Loss 8000i64) "ours 400 passes the leptos high edge 320 by 80ms"
-    testing.expect (is_loss (judge (create_row ())) = true) "a loss is not a pass"
+    testing::expect (judge (create_row ()) = Loss 8000i64) "ours 400 passes the leptos high edge 320 by 80ms"
+    testing::expect (is_loss (judge (create_row ())) = !+) "a loss is not a pass"
 
 ///> rust
 :# only_the_losing_operation_is_listed =
-    testing.expect (losses [ clear_row (); create_row () ] = [ CreateTenThousand ]) "only the loss is listed"
+    testing::expect (losses [ clear_row (); create_row () ] = [ CreateTenThousand ]) "only the loss is listed"
 
 ///> rust
 :# operation_and_framework_names_render =
-    testing.expect (operation_name CreateTenThousand = "create 10k") "the operation name renders"
-    testing.expect (framework_name Leptos = "leptos") "the framework name renders"
+    testing::expect (operation_name CreateTenThousand = "create 10k") "the operation name renders"
+    testing::expect (framework_name Leptos = "leptos") "the framework name renders"
 
 ///> rust
 :# a_real_bench_done_line_reads_into_its_arm_and_hundredths =
     := named =
         ?= read_line (hybrid_line ()) ?|
         | Some (f, _) => f = Ours Hybrid
-        | None => false
-    testing.expect named "the hybrid line names its arm"
-    testing.expect (measured_in (hybrid_line ()) Remove = Some (ms_c 6050i64 1283i64)) "60.5 and 12.83 keep hundredths"
-    testing.expect (measured_in (script_line ()) Remove = Some (ms_c 7000i64 947i64)) "integer 70 reads as 7000"
-    testing.expect (measured_in "ROW not a bench line" Remove = None) "a line without the tag is not a row"
+        | None => !-
+    testing::expect named "the hybrid line names its arm"
+    testing::expect (measured_in (hybrid_line ()) Remove = Some (ms_c 6050i64 1283i64)) "60.5 and 12.83 keep hundredths"
+    testing::expect (measured_in (script_line ()) Remove = Some (ms_c 7000i64 947i64)) "integer 70 reads as 7000"
+    testing::expect (measured_in "ROW not a bench line" Remove = None) "a line without the tag is not a row"
 
 ///> rust
 :# a_failed_check_drops_the_measurement_and_its_row =
-    testing.expect (measured_in (script_line ()) Append = None) "failed check: no measurement"
-    testing.expect (row_from Append (script_line ()) (leptos_line ()) (vanilla_line ()) = None) "so no row"
+    testing::expect (measured_in (script_line ()) Append = None) "failed check: no measurement"
+    testing::expect (row_from Append (script_line ()) (leptos_line ()) (vanilla_line ()) = None) "so no row"
 
 ///> rust
 :# real_rows_are_judged_against_leptos =
     ?= row_from Remove (hybrid_line ()) (leptos_line ()) (vanilla_line ()) ?|
-    | Some r => testing.expect (judge r = WithinRange 810i64) "60.50 is inside leptos 50.48..86.72"
-    | None => testing.expect false "the remove row should build"
+    | Some r => testing::expect (judge r = WithinRange 810i64) "60.50 is inside leptos 50.48..86.72"
+    | None => testing::expect !- "the remove row should build"
 
 ///> rust
 :# a_memory_sample_line_reads_into_its_phase_and_kilobytes =
-    testing.expect
-        (read_memory "MEM-SAMPLE ready anon_kb=125136 rss_kb=300076 procs=1" = Some { phase = AtLoad; anon_kb = 125136i64; rss_kb = 300076i64 })
+    testing::expect
+        (
+            read_memory "MEM-SAMPLE ready anon_kb=125136 rss_kb=300076 procs=1"
+            = Some { phase = AtLoad; anon_kb = 125136i64; rss_kb = 300076i64 }
+        )
         "the at-load sample reads"
-    testing.expect (read_memory "MEM-SAMPLE later anon_kb=1 rss_kb=2 procs=1" = None) "an unknown phase is not a sample"
-    testing.expect (read_memory "BENCH-RUN hybrid pass=1 rc=0 sec=394" = None) "another line is not a sample"
+    testing::expect
+        (read_memory "MEM-SAMPLE later anon_kb=1 rss_kb=2 procs=1" = None)
+        "an unknown phase is not a sample"
+    testing::expect (read_memory "BENCH-RUN hybrid pass=1 rc=0 sec=394" = None) "another line is not a sample"
 
 ///> rust
 :# html_ui_keeps_more_memory_after_the_suite_than_leptos =
@@ -410,32 +413,37 @@
     := leptos_load = read_memory "MEM-SAMPLE ready anon_kb=123560 rss_kb=294632 procs=1"
     := leptos_after = read_memory "MEM-SAMPLE after anon_kb=577336 rss_kb=758380 procs=1"
     ?= hybrid_load, hybrid_after, leptos_load, leptos_after ?|
-    | Some a, Some b, Some c, Some d => testing.expect ((retained a b, retained c d) = (1899492i64, 453776i64)) "hybrid keeps 1.9 GB, leptos 0.45 GB"
-    | _ => testing.expect false "all four samples should read"
+    | Some a, Some b, Some c, Some d =>
+        testing::expect ((retained a b, retained c d) = (1899492i64, 453776i64)) "hybrid keeps 1.9 GB, leptos 0.45 GB"
+    | _ => testing::expect !- "all four samples should read"
 
 ///> rust
 :# a_done_line_reads_its_startup_and_ignores_the_ops =
-    := line = "BENCH-DONE {\"impl\":\"html_ui-hybrid\",\"ua\":\"u\",\"ops\":{},\"startup\":{\"mount_ms\":73,\"fcp_ms\":-1}}"
+    := line =
+        "BENCH-DONE {\"impl\":\"html_ui-hybrid\",\"ua\":\"u\",\"ops\":{},\"startup\":{\"mount_ms\":73,\"fcp_ms\":-1}}"
     ?= read_startup line ?|
-    | Some (f, st) => testing.expect ((f = Ours Hybrid) && st.mount_ms = 73f64 && st.fcp_ms = -1f64) "the hybrid mount reads"
-    | None => testing.expect false "the startup should read"
+    | Some (f, st) =>
+        testing::expect ((f = Ours Hybrid) && st::mount_ms = 73f64 && st::fcp_ms = -1f64) "the hybrid mount reads"
+    | None => testing::expect !- "the startup should read"
 
 ///> rust
 :# solid_and_svelte_lines_read_into_their_own_frameworks =
     := named =
         ?= read_line (solid17_line ()), read_line (svelte17_line ()) ?|
         | Some (a, _), Some (b, _) => (a = Solid) && (b = Svelte)
-        | _ => false
-    testing.expect named "the bench17 solid and svelte lines name their frameworks"
-    testing.expect (measured_in (solid17_line ()) Remove = Some (ms_c 7790i64 1604i64)) "solid remove 77.9 sd 16.04"
-    testing.expect (measured_in (svelte17_line ()) Remove = Some (ms_c 7660i64 1322i64)) "svelte remove 76.6 sd 13.22"
-    testing.expect (framework_name Solid = "solid" && framework_name Svelte = "svelte") "the reference names render"
+        | _ => !-
+    testing::expect named "the bench17 solid and svelte lines name their frameworks"
+    testing::expect (measured_in (solid17_line ()) Remove = Some (ms_c 7790i64 1604i64)) "solid remove 77.9 sd 16.04"
+    testing::expect (measured_in (svelte17_line ()) Remove = Some (ms_c 7660i64 1322i64)) "svelte remove 76.6 sd 13.22"
+    testing::expect (framework_name Solid = "solid" && framework_name Svelte = "svelte") "the reference names render"
 
 ///> rust
 :# bench17_hybrid_is_judged_against_leptos_on_every_operation =
     := rows = rows_from (hybrid17_line ()) (leptos17_line ()) (vanilla17_line ())
-    testing.expect ((listm.length rows : i32) = 9i32) "all nine operations build a row"
-    testing.expect (losses rows = [ Replace; CreateTenThousand; Append; Clear ]) "pass 1 losses: replace, create 10k, append, clear"
+    testing::expect ((listm::length rows : i32) = 9i32) "all nine operations build a row"
+    testing::expect
+        (losses rows = [ Replace; CreateTenThousand; Append; Clear ])
+        "pass 1 losses: replace, create 10k, append, clear"
     ?= row_from Remove (hybrid17_line ()) (leptos17_line ()) (vanilla17_line ()) ?|
-    | Some r => testing.expect (judge r = Better 547i64) "remove 72.60 beats leptos low edge 78.07"
-    | None => testing.expect false "the remove row should build"
+    | Some r => testing::expect (judge r = Better 547i64) "remove 72.60 beats leptos low edge 78.07"
+    | None => testing::expect !- "the remove row should build"

@@ -18,7 +18,7 @@ foreach ($c in $crates) {
 if (!$fast) {
     $env:SPIRAL_CELLS_MEMO = '0'
     Push-Location ($env:SPIRAL_CELLS_ROOT ? $env:SPIRAL_CELLS_ROOT : (Join-Path 'deps' 'spiral' 'apps' 'cells'))
-    try { $cells = @(& pwsh -NoProfile -File (Join-Path 'spi' 'run_notebook.ps1') --gate @notebooks 2>&1 | ForEach-Object { "$_" }); $cellsExit = $LASTEXITCODE }
+    try { $cells = @(& pwsh -NoProfile -File (Join-Path 'spi' 'run_grimoire.ps1') --gate @notebooks 2>&1 | ForEach-Object { "$_" }); $cellsExit = $LASTEXITCODE }
     finally { Pop-Location }
     $cells | ForEach-Object { Write-Output "build.ps1 / cells / $_" }
     if ($cellsExit -ne 0) { throw "build.ps1 / Spiral test cells exited $cellsExit" }
@@ -55,6 +55,10 @@ if (!$fast -and ($env:CI -or $env:UI_WINDOW_CHECK)) {
         $env:DISPLAY = ':99'
         foreach ($i in 1..50) { if (Test-Path /tmp/.X11-unix/X99) { break }; Start-Sleep -Milliseconds 200 }
     }
+    if ($IsLinux -and $env:NIX_LDFLAGS) {
+        $nixLibs = @($env:NIX_LDFLAGS -split '\s+' | Where-Object { $_ -like '-L*' } | ForEach-Object { $_.Substring(2) })
+        $env:LD_LIBRARY_PATH = (@($nixLibs) + @("$env:LD_LIBRARY_PATH" -split ':' | Where-Object { $_ })) -join ':'
+    }
     $env:UI_WINDOW_DIR = $page
     $env:UI_WINDOW_SECONDS = '25'
     $windowOut = Join-Path $uiTarget 'window.out'
@@ -67,7 +71,10 @@ if (!$fast -and ($env:CI -or $env:UI_WINDOW_CHECK)) {
     }
     $seen = @(Get-Content $windowOut -ErrorAction Ignore)
     $seen | ForEach-Object { Write-Output "build.ps1 / ui_window / $_" }
-    if (!$exited -or $window.ExitCode -ne 0) { throw "build.ps1 / ui_window / the host did not exit by itself with rc 0 (exited $exited)" }
+    if (!$exited -or $window.ExitCode -ne 0) {
+        $hostErr = @(Get-Content (Join-Path $uiTarget 'window.err') -ErrorAction Ignore | Select-Object -Last 5) -join ' | '
+        throw "build.ps1 / ui_window / the host did not exit by itself with rc 0 (exited $exited); window.err: $hostErr"
+    }
     foreach ($n in 0, 1) { if (!($seen -match ('^WINDOW-TEXT "?{0}(\\n)?\+"?$' -f $n))) { throw "build.ps1 / ui_window / no WINDOW-TEXT $n+ after the click" } }
     Write-Output "build.ps1 / ui_window / window check passed: 0+ then 1+ after a click, the host exited by itself"
 }

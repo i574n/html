@@ -4,7 +4,14 @@
 
 :== jsfb_row = { id : i32; label : string }
 
-:== jsfb_model = { rows : list jsfb_row; labels : ordered_map::tree i32 string; next_id : i32; selected : i32; seed : u64 }
+:== jsfb_model =
+    {
+        rows : list jsfb_row
+        labels : ordered_map::tree i32 string
+        next_id : i32
+        selected : i32
+        seed : u64
+    }
 
 := rows_signal () : signal jsfb_model (list jsfb_row) =
     signal {
@@ -61,9 +68,25 @@
     [ "pretty"; "large"; "big"; "small"; "tall"; "short"; "long"; "handsome"; "plain"; "quaint"; "clean"; "elegant"; "easy"
       "angry"; "crazy"; "helpful"; "mushy"; "odd"; "unsightly"; "adorable"; "important"; "inexpensive"; "cheap"; "expensive"; "fancy" ]
 
-:~ colours () : list string = [ "red"; "yellow"; "blue"; "green"; "pink"; "brown"; "purple"; "brown"; "white"; "black"; "orange" ]
+:~ colours () : list string =
+    [ "red"; "yellow"; "blue"; "green"; "pink"; "brown"; "purple"; "brown"; "white"; "black"; "orange" ]
 
-:~ nouns () : list string = [ "table"; "chair"; "house"; "bbq"; "desk"; "car"; "pony"; "cookie"; "sandwich"; "burger"; "pizza"; "mouse"; "keyboard" ]
+:~ nouns () : list string =
+    [
+        "table"
+        "chair"
+        "house"
+        "bbq"
+        "desk"
+        "car"
+        "pony"
+        "cookie"
+        "sandwich"
+        "burger"
+        "pizza"
+        "mouse"
+        "keyboard"
+    ]
 
 :~ next_seed (s : u64) : u64 = (s * 1103515245u64 + 12345u64) % 4294967296u64
 
@@ -122,7 +145,8 @@
     := g = set g (labels_signal ()) (ordered_map::remove ordered_map::compare_i32 id (get g (labels_signal ())))
     set g (rows_signal ()) (listm'::filter (\ (r : jsfb_row) => r::id <> id) (get g (rows_signal ())))
 
-:= clear (g : graph jsfb_model) : graph jsfb_model = set (set g (labels_signal ()) (ordered_map::empty ())) (rows_signal ()) []
+:= clear (g : graph jsfb_model) : graph jsfb_model =
+    set (set g (labels_signal ()) (ordered_map::empty ())) (rows_signal ()) []
 
 :~ ^ row_at (k : i32) (rows : list jsfb_row) : option jsfb_row =
     ?= rows ?|
@@ -143,35 +167,51 @@
     := rows = get g (rows_signal ())
     set g (rows_signal ()) (swap_pair rows (row_at 1i32 rows) (row_at 998i32 rows))
 
-:= cell_of (cls : string) (items : list (view jsfb_model phrasing)) : view jsfb_model cell_part = el (Extra TdTag) [Class cls] items
+:= cell_of (cls : string) (items : list (view jsfb_model phrasing)) : view jsfb_model cell_part =
+    el (Extra TdTag) [ Class cls ] items
 
 := label_view (id : i32) : view jsfb_model phrasing =
     Leaf (Bound ([ 4i32 ], \ (g : graph jsfb_model) => label_of_id id (get g (labels_signal ()))))
 
 := row_view (r : jsfb_row) : view jsfb_model row_part =
-    el_with (Tabular TrTag) [] [ ClassWhen ("danger", \ (g : graph jsfb_model) => get g (selected_signal ()) = r::id) ]
+    el_with
+        (Tabular TrTag)
+        []
+        [ ClassWhen ("danger", \ (g : graph jsfb_model) => get g (selected_signal ()) = r::id) ]
         [
             cell_of "col-md-1" [ text (sm'::obj_to_string r::id) ]
-            cell_of "col-md-4" [ on_click (select_row r::id) (el (Basic LinkTag) [Class "lbl"] [ label_view r::id ]) ]
-            cell_of "col-md-1" [ on_click (remove_row r::id) (el (Basic LinkTag) [Class "remove"] [ el (Basic SpanTag) [Class "glyphicon glyphicon-remove"] [] ]) ]
+            cell_of "col-md-4" [ on_click (select_row r::id) (el (Basic LinkTag) [ Class "lbl" ] [ label_view r::id ]) ]
+            cell_of "col-md-1" [
+                on_click
+                    (remove_row r::id)
+                    (
+                        el (Basic LinkTag) [ Class "remove" ] [
+                            el (Basic SpanTag) [ Class "glyphicon glyphicon-remove" ] []
+                        ]
+                    )
+            ]
             cell_of "col-md-6" []
         ]
 
 := button_of (cls : string) (caption : string) (f : graph jsfb_model -> graph jsfb_model) : view jsfb_model phrasing =
-    on_click f (el (Extra ButtonTag) [Class cls] [ text caption ])
+    on_click f (el (Extra ButtonTag) [ Class cls ] [ text caption ])
 
 := jsfb_view () : view jsfb_model flow =
-    el (Basic DivTag) [Class "container"]
-        [
-            el (Basic ParaTag) []
-                [
-                    button_of "run" "Create 1,000 rows" (create 1000i32)
-                    button_of "runlots" "Create 10,000 rows" (create 10000i32)
-                    button_of "add" "Append 1,000 rows" append_rows
-                    button_of "update" "Update every 10th row" update_every_tenth
-                    button_of "clear" "Clear" clear
-                    button_of "swaprows" "Swap Rows" swap_rows
-                ]
-            el (Tabular TableTag) [Class "table table-hover table-striped test-data"]
-                [ el (Tabular TbodyTag) [Class "tbody"] [ each (rows_signal ()) (\ (r : jsfb_row) => sm'::obj_to_string r::id) row_view ] ]
+    el (Basic DivTag) [ Class "container" ] [
+        el (Basic ParaTag) [] [
+            button_of "run" "Create 1,000 rows" (create 1000i32)
+            button_of "runlots" "Create 10,000 rows" (create 10000i32)
+            button_of "add" "Append 1,000 rows" append_rows
+            button_of "update" "Update every 10th row" update_every_tenth
+            button_of "clear" "Clear" clear
+            button_of "swaprows" "Swap Rows" swap_rows
         ]
+        el
+            (Tabular TableTag)
+            [ Class "table table-hover table-striped test-data" ]
+            [
+                el (Tabular TbodyTag) [ Class "tbody" ] [
+                    each (rows_signal ()) (\ (r : jsfb_row) => sm'::obj_to_string r::id) row_view
+                ]
+            ]
+    ]

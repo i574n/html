@@ -1,0 +1,80 @@
+///- --package .
+:# ui_form_action static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+:< ui_dom_web
+:< ui_server_fn
+:< ui_action
+:< ui_action_form
+
+:= outcome_of \* o. (reply : option o) : outcome o string =
+    ?= reply ?| Some out => Succeeded out | None => Errored "the reply did not decode"
+
+:= submit_action \* m r o. (s : app_state m) (f : server_fn r o) (c : signal m (action r o string)) (input : r) : () =
+    := running = dispatch (get (state_graph s) c) input
+    := version = version_of running
+    on_dom_push s (\ h => set h c running)
+    call_remote f input (\ (reply : option o) =>
+        on_dom_push s (\ h => set h c (settle (get h c) version (outcome_of reply))))
+
+:= on_form_action \* m r o.
+    (s : app_state m)
+    (f : server_fn r o)
+    (fm : form r)
+    (c : signal m (action r o string))
+    (unreadable : graph m -> graph m)
+    : () =
+    := path = ui_server_fn::path_of f
+    add_listener (node_at (state_table s) 0i32) "submit" \ e =>
+        := got = event_form e path
+        ? got = "" ?> () |:
+            ?= form_read fm (sm'::substring 1i32 ((sm'::length got : i32) - 1i32) got) ?|
+            | Some input => submit_action s f c input
+            | None => on_dom_push s unreadable
+
+:== join_page = { name : string; age : string; joined : action signup string string; problem : string }
+
+:= name_signal () : signal join_page string =
+    signal_of 0i32 (\ (x : join_page) => x::name) (\ (x : join_page) (v : string) => { x ?| name = v })
+
+:= age_signal () : signal join_page string =
+    signal_of 1i32 (\ (x : join_page) => x::age) (\ (x : join_page) (v : string) => { x ?| age = v })
+
+:= joined_signal () : signal join_page (action signup string string) =
+    signal_of 2i32 (\ (x : join_page) => x::joined)
+        (\ (x : join_page) (v : action signup string string) => { x ?| joined = v })
+
+:= problem_signal () : signal join_page string =
+    signal_of 3i32 (\ (x : join_page) => x::problem) (\ (x : join_page) (v : string) => { x ?| problem = v })
+
+:= join_view () : view join_page flow =
+    := name = text_field "name" (\ (s : signup) => s::name)
+    := age = int_field "age" (\ (s : signup) => s::age)
+    post_form (signup_fn ()) (signup_form ()) [
+        el (Basic ParaTag) [] [ field_input name (plain_look ()) (name_signal ()) ]
+        el (Basic ParaTag) [] [ field_input age (plain_look ()) (age_signal ()) ]
+    ]
+
+:= submitted_with (age : string) : string * string * bool =
+    := t = new_table (fake_document ())
+    := g = empty { name = "ann"; age = age; joined = Idle; problem = "" }
+    := s = start_app g (mount g 0i32 (join_view ()) (start ())) t
+    serve (signup_fn ()) \ (x : signup) =>
+        ? pending (get (state_graph s) (joined_signal ())) ?> "pending, then " ++# welcome x |: "not pending"
+    on_form_action s (signup_fn ()) (signup_form ()) (joined_signal ()) \ h => set h (problem_signal ()) "unreadable"
+    fire_submit (node_at t 1i32)
+    := g = state_graph s
+    := joined = get g (joined_signal ())
+    (?= value joined ?| Some reply => reply | None => "no value"), get g (problem_signal ()), pending joined
+
+///> rust
+:# a_submitted_form_is_pending_while_the_server_works_and_then_holds_its_reply =
+    submitted_with "30" |> _assert_eq ("pending, then welcome ann 30", "", !-)
+
+///> rust
+:# a_form_that_does_not_read_tells_the_page_and_never_calls_the_server =
+    submitted_with "x" |> _assert_eq ("no value", "unreadable", !-)

@@ -1,0 +1,96 @@
+///- --package .
+:# wasm_size static =
+    :< testing
+
+:< sm'_operators
+
+:| symbol_group =
+    | RustStd
+    | Allocator
+    | Panic
+    | WasmBindgen
+    | HtmlUi
+    | AppCode
+    | DataSection
+    | OtherGroup
+
+:== size_row = { item : string; bytes : i32; group : symbol_group }
+
+:= group_of (item : string) : symbol_group =
+    ? sm'::starts_with "data[" item
+    ?> DataSection
+    |? sm'::contains "dlmalloc" item || sm'::contains "alloc::" item
+    ?> Allocator
+    |? sm'::contains "panic" item || sm'::contains "fmt::" item
+    ?> Panic
+    |? sm'::contains "wasm_bindgen" item || sm'::contains "__wbg" item
+    ?> WasmBindgen
+    |? sm'::contains "html_ui" item || sm'::contains "ui_dom" item
+    ?> HtmlUi
+    |? sm'::starts_with "core::" item || sm'::starts_with "std::" item
+    ?> RustStd
+    |? sm'::contains "bench" item || sm'::contains "app" item
+    ?> AppCode
+    |: OtherGroup
+
+:~ ^ digits_of (cs : list char) (seen : bool) (acc : i32) : option i32 =
+    ?= cs ?|
+    | c :: rest ?& 48u32 <= sm'::char_code c && sm'::char_code c <= 57u32 =>
+        digits_of rest !+ (acc * 10i32 + conv (sm'::char_code c - 48u32))
+    | c :: rest ?& c = ',' => digits_of rest seen acc
+    | [] ?& seen => Some acc
+    | _ => None
+
+:= cells_of (line : string) : list string =
+    sm'::replace "│" "┊" line
+    |> sm'::split_list "┊"
+    |> listm::map sm'::trim
+    |> listm'::filter (\ (x : string) => x <> "")
+
+:= row_of_line (line : string) : option size_row =
+    ?= cells_of line ?|
+    | bytes :: _ :: item :: [] =>
+        ?= digits_of (sm'::to_char_list bytes) !- 0i32 ?|
+        | Some n => Some { item = item; bytes = n; group = group_of item }
+        | None => None
+    | _ => None
+
+:= keep_row (acc : list size_row) (line : string) : list size_row =
+    ?= row_of_line line ?|
+    | Some r => r :: acc
+    | None => acc
+
+:= rows_of_twiggy (text : string) : list size_row = sm'::split_list "\n" text |> listm::fold keep_row [] |> listm::rev
+
+:= group_bytes (g : symbol_group) (rows : list size_row) : i32 =
+    rows |> listm::fold (\ acc (r : size_row) => ? r::group = g ?> acc + r::bytes |: acc) 0i32
+
+:= groups () : list symbol_group = [ RustStd; Allocator; Panic; WasmBindgen; HtmlUi; AppCode; DataSection; OtherGroup ]
+
+:= grown (before : list size_row) (after : list size_row) : list (symbol_group * i32) =
+    groups ()
+    |> listm::map (\ (g : symbol_group) => (g, group_bytes g after - group_bytes g before))
+    |> listm'::filter (\ ((_, d) : symbol_group * i32) => d > 0i32)
+
+:= sample () : string =
+    sm'::concat_list "\n"
+        [
+            " Shallow Bytes │ Shallow % │ Item"
+            "───────────────┼───────────┼──────────"
+            "        41,212 ┊    11.57% ┊ data[0]"
+            "        18,004 ┊     5.06% ┊ dlmalloc::dlmalloc::Dlmalloc<A>::malloc"
+            "         9,876 │     2.77% │ html_ui::ui_dom::apply"
+            "         7,001 │     1.97% │ core::fmt::write"
+        ]
+
+///> rust
+:# twiggy_rows_parse_with_thousands_separators_and_skip_the_header =
+    rows_of_twiggy (sample ())
+    |> listm::map (\ (r : size_row) => (r::bytes, r::group))
+    |> _assert_eq [ (41212i32, DataSection); (18004i32, Allocator); (9876i32, HtmlUi); (7001i32, Panic) ]
+
+///> rust
+:# growth_is_reported_per_group_and_only_where_bytes_were_added =
+    := before = [ { item = "a"; bytes = 100i32; group = HtmlUi }; { item = "b"; bytes = 50i32; group = Panic } ]
+    := after = [ { item = "a"; bytes = 130i32; group = HtmlUi }; { item = "b"; bytes = 40i32; group = Panic } ]
+    grown before after |> _assert_eq [ (HtmlUi, 30i32) ]

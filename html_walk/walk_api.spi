@@ -16,13 +16,13 @@
 := slurped (path : string) : string = slurp path
 
 :~ fresh_dir () : string =
-    := dir = file_system.get_temp_path () </> ("html-walk-test-" ++# (guid.new_raw_guid () |> guid.to_string))
+    := dir = file_system::get_temp_path () </> ("html-walk-test-" ++# (guid::new_raw_guid () |> guid::to_string))
     $'std::fs::create_dir_all(&*!dir).unwrap()' : ()
     dir
 
 :~ readme_dir (text : string) : string =
     := dir = fresh_dir ()
-    file_system.write_all_text (dir </> "readme.md") text
+    file_system::write_all_text (dir </> "readme.md") text
     dir
 
 ///> rust

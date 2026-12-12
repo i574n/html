@@ -1,0 +1,228 @@
+///- --package .
+:# ui_stream_route static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_suspense
+:< ui_stream
+
+:== late_piece m = { slot : string; body : node m; poll : graph m -> option (graph m) }
+
+:= late \* m. (b : boundary m) (poll : graph m -> option (graph m)) : late_piece m =
+    { slot = b::slot; body = erase_node b::inner; poll = poll }
+
+:= piece_chunk \* m. (g : graph m) (p : late_piece m) : string =
+    := b : boundary m = { slot = p::slot; inner = Erased p::body }
+    filled_chunk g b
+
+:== round m = { page : graph m; waiting_for : list (late_piece m); sent : bool; alive : bool }
+
+:= polled \* m. (write : string -> bool) (r : round m) (p : late_piece m) : round m =
+    ? r::alive = !- ?> r |:
+        ?= p::poll r::page ?|
+        | Some after => { r ?| page = after; sent = !+; alive = write (piece_chunk after p) }
+        | None => { r ?| waiting_for = p :: r::waiting_for }
+
+:= next_round \* m. (write : string -> bool) (idle : () -> ()) (r : round m) : round m =
+    := start : round m = { page = r::page; waiting_for = []; sent = !-; alive = !+ }
+    := done = listm::fold (polled write) start r::waiting_for
+    ? done::sent ?> () |: idle ()
+    { done ?| waiting_for = listm::rev done::waiting_for }
+
+:= unfinished \* m. (r : round m) : bool = r::alive && (?= r::waiting_for ?| | [] => !- | _ => !+)
+
+:= stream_page \* m.
+    (write : string -> bool) (idle : () -> ()) (g : graph m) (page : view m flow) (late : list (late_piece m)) : bool =
+    := first : round m = { page = g; waiting_for = late; sent = !-; alive = write (rendered_text g page) }
+    := last = loop::while unfinished (next_round write idle) first
+    last::alive
+
+:! page_listener = $'std::rc::Rc<std::net::TcpListener>'
+
+:! page_client = $'std::rc::Rc<std::net::TcpStream>'
+
+:= page_host () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_listen(address: &str) -> std::rc::Rc<std::net::TcpListener> { std::rc::Rc::new(std::net::TcpListener::bind(address).expect("the page address is free")) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_accept_raw(l: &std::net::TcpListener) -> std::rc::Rc<std::net::TcpStream> { std::rc::Rc::new(l.accept().expect("a visitor connects").0) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_read_byte(c: &std::net::TcpStream) -> i32 { let mut b = [0u8]; match std::io::Read::read(&mut &*c, &mut b) { Ok(1) => b[0] as i32, _ => -1 } }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_write(c: &std::net::TcpStream, s: &str) -> bool { let mut w = c; std::io::Write::write_all(&mut w, s.as_bytes()).and_then(|_| std::io::Write::flush(&mut w)).is_ok() }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_crlf() -> std::rc::Rc<str> { String::from_utf8_lossy(&[13u8, 10u8]).into_owned().into() }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_byte_len(s: &str) -> i32 { s.len() as i32 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_hex(n: i32) -> std::rc::Rc<str> { format!("{:x}", n).into() }
+        """
+
+:= listen_at (address : string) : page_listener =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_listen(&*!address)' : page_listener
+    }
+
+:= accept_raw (l : page_listener) : page_client =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_accept_raw(&!l)' : page_client
+    }
+
+:= read_byte (c : page_client) : i32 =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_read_byte(&!c)' : i32
+    }
+
+:= write_text (c : page_client) (s : string) : bool =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_write(&!c, &*!s)' : bool
+    }
+
+:= crlf () : string =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_crlf()' : string
+    }
+
+:= byte_length (s : string) : i32 =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_byte_len(&*!s)' : i32
+    }
+
+:= hex_of (n : i32) : string =
+    backend_switch {
+        Rust = \ () =>
+            page_host ()
+            $'page_hex(!n)' : string
+    }
+
+:~ ^ skip_head (c : page_client) (matched : i32) : () =
+    ? matched >= 4i32 ?> () |:
+        := b = read_byte c
+        ? b < 0i32 ?> () |:
+            := wanted = ? matched % 2i32 = 0i32 ?> 13i32 |: 10i32
+            skip_head c (? b = wanted ?> matched + 1i32 |? b = 13i32 ?> 1i32 |: 0i32)
+
+:= response_head () : string =
+    := n = crlf ()
+    "HTTP/1.1 200 OK" ++# n ++# "Content-Type: text/html; charset=utf-8" ++# n
+    ++# "Transfer-Encoding: chunked" ++# n ++# "Connection: close" ++# n ++# n
+
+:= next_visitor (l : page_listener) : page_client =
+    := c = accept_raw l
+    skip_head c 0i32
+    write_text c (response_head ()) |> ignore
+    c
+
+:= send_chunk (c : page_client) (s : string) : bool =
+    ? s = "" ?> !+ |: write_text c (hex_of (byte_length s) ++# crlf () ++# s ++# crlf ())
+
+:= end_page (c : page_client) : () = write_text c ("0" ++# crlf () ++# crlf ()) |> ignore
+
+:= short_rest () : () =
+    backend_switch { Rust = \ () => $'std::thread::sleep(std::time::Duration::from_millis(10))' : () }
+
+:= answer_page \* m. (c : page_client) (g : graph m) (page : view m flow) (late : list (late_piece m)) : () =
+    ? stream_page (send_chunk c) short_rest g page late ?> end_page c |: ()
+
+:! page_visit = $'std::rc::Rc<std::sync::mpsc::Receiver<String>>'
+
+:= visit_host () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_visit(l: &std::net::TcpListener) -> std::rc::Rc<std::sync::mpsc::Receiver<String>> {
+            let address = l.local_addr().expect("the listener has an address");
+            let (send, got) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                use std::io::{BufRead, Read, Write};
+                let mut c = std::net::TcpStream::connect(address).expect("the page answers");
+                let n = String::from_utf8_lossy(&[13u8, 10u8]).into_owned();
+                let ask = ["GET / HTTP/1.1", &n, "Host: local", &n, &n].concat();
+                c.write_all(ask.as_bytes()).expect("the request is sent");
+                let mut r = std::io::BufReader::new(c);
+                let mut line = String::new();
+                while r.read_line(&mut line).expect("a header arrives") > 2 { line.clear() }
+                loop {
+                    line.clear();
+                    r.read_line(&mut line).expect("a size arrives");
+                    let size = usize::from_str_radix(line.trim(), 16).expect("the size is hexadecimal");
+                    let mut body = vec![0u8; size + 2];
+                    r.read_exact(&mut body).expect("the chunk arrives");
+                    body.truncate(size);
+                    if size == 0 || send.send(String::from_utf8(body).expect("the chunk is text")).is_err() { break }
+                }
+            });
+            std::rc::Rc::new(got)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn page_seen(v: &std::sync::mpsc::Receiver<String>) -> std::rc::Rc<str> {
+            v.recv().map(|s| s.into()).unwrap_or_else(|_| "the page ended".into())
+        }
+        """
+
+:= visit (l : page_listener) : page_visit =
+    backend_switch {
+        Rust = \ () =>
+            visit_host ()
+            $'page_visit(&!l)' : page_visit
+    }
+
+:= seen (v : page_visit) : string =
+    backend_switch {
+        Rust = \ () =>
+            visit_host ()
+            $'page_seen(&!v)' : string
+    }
+
+:= news_start () : graph news_model = news_graph (waiting ()) (waiting ())
+
+:= news_pieces (ticks : () -> i32) : list (late_piece news_model) =
+    := left = \ (g : graph news_model) => ? ticks () >= 5i32 ?> Some (set g (left_signal ()) (arrived "first")) |: None
+    := right = \ (g : graph news_model) =>
+        ? ticks () >= 1i32 ?> Some (set g (right_signal ()) (arrived "second")) |: None
+    [ late (left_boundary ()) left; late (right_boundary ()) right ]
+
+///> rust
+:# a_visitor_gets_the_shell_first_and_then_each_piece_as_it_arrives =
+    := l = listen_at "127.0.0.1:0"
+    := v = visit l
+    := c = next_visitor l
+    := clock = mut { n = 0i32 }
+    := write = send_chunk c
+    := idle = \ () => clock <- { n = clock::n + 1i32 }
+    := whole = stream_page write idle (news_start ()) (news_page ()) (news_pieces \ () => clock::n)
+    end_page c
+    := shell = seen v
+    := second = seen v
+    := third = seen v
+    := last = seen v
+    [
+        whole; sm'::contains "wait left" shell; sm'::contains "wait right" shell; sm'::contains ".right" second
+        sm'::contains "second" second; sm'::contains ".left" third; sm'::contains "first" third; last = "the page ended"
+    ]
+    |> _assert_eq [ !+; !+; !+; !+; !+; !+; !+; !+ ]
+
+///> rust
+:# a_visitor_who_leaves_ends_the_page_without_waiting_for_slow_data =
+    := clock = mut { n = 0i32 }
+    := sends = mut { count = 0i32 }
+    := write = \ (_ : string) =>
+        sends <- { count = sends::count + 1i32 }
+        sends::count < 2i32
+    := idle = \ () => clock <- { n = clock::n + 1i32 }
+    := whole = stream_page write idle (news_start ()) (news_page ()) (news_pieces \ () => clock::n)
+    (whole, sends::count, clock::n) |> _assert_eq (!-, 2i32, 1i32)

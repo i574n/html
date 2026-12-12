@@ -250,7 +250,11 @@
 ///> rust
 :# the_target_directory_is_read_from_cargo_metadata_json =
     := windows = target_directory "{\"target_directory\":\"C:\\\\w\\\\target\"}"
-    (target_directory "{\"packages\":[],\"target_directory\":\"/w/target\",\"version\":1}", target_directory "{}", windows)
+    (
+        target_directory "{\"packages\":[],\"target_directory\":\"/w/target\",\"version\":1}",
+        target_directory "{}",
+        windows
+    )
     |> _assert_eq ("/w/target", "", "C:/w/target")
 
 ///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
@@ -298,8 +302,7 @@
 
 ///> rust -d async-walkdir encoding_rs encoding_rs_io futures futures-lite rayon regex sha2
 :# in_ci_the_window_shows_zero_then_one_after_a_click =
-    ? window_check_wanted ()
-    ?>
+    ? window_check_wanted () ?>
         ?= metadata_target (html_root ()) ?|
         | _, target => window_check (html_root ()) target |> _assert_eq ([], !+)
     |: _assert_eq !+ !+

@@ -1,0 +1,316 @@
+///- --package .
+:# ui_canvas static =
+    :< testing
+
+:< sm'_operators
+
+:| mark =
+    | Solid
+    | Filled
+    | Thin
+    | Dashed
+    | Words : string
+    | Pill : string
+
+:== shape = { mark : mark; ink : string; alpha : f64; points : list (f64 * f64) }
+
+:= words_of (shapes : list shape) : list string =
+    shapes |> listm'::choose \ (s : shape) =>
+        ?= s::mark ?| | Words text => Some text | Pill text => Some text | _ => None
+
+:! cv_canvas = $'CvCanvas'
+:! cv_context = $'CvContext'
+:! cv_style = $'CvStyle'
+
+:= host_canvas_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! { pub static CANVAS_LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) } }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type CvCanvas = i32;
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type CvContext = i32;
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type CvStyle = i32;
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_note(text: String) { CANVAS_LOG.with(|l| l.borrow_mut().push(text)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn canvas_log() -> std::rc::Rc<str> { CANVAS_LOG.with(|l| l.borrow().join("|")).into() }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_count(target: &str) -> i32 { cv_note(format!("count {}", target)); 1 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_canvas_at(_: &str, i: i32) -> CvCanvas { i }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_ratio() -> f64 { 1.0 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_css_width(_: &CvCanvas) -> f64 { 100.0 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_css_height(_: &CvCanvas) -> f64 { 50.0 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_pixel_size(_: &CvCanvas, _: f64, _: f64) {}
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_context_of(c: &CvCanvas) -> CvContext { *c }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_style_now() -> CvStyle { 0 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_style_value(_: &CvStyle, name: &str) -> std::rc::Rc<str> { name.into() }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_scale(_: &CvContext, r: f64) { cv_note(format!("scale {}", r)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_clear(_: &CvContext, w: f64, h: f64) { cv_note(format!("clear {} {}", w, h)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_begin(_: &CvContext) { cv_note("begin".into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_move(_: &CvContext, x: f64, y: f64) { cv_note(format!("move {} {}", x, y)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_line(_: &CvContext, x: f64, y: f64) { cv_note(format!("line {} {}", x, y)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_close(_: &CvContext) { cv_note("close".into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_alpha(_: &CvContext, a: f64) { cv_note(format!("alpha {}", a)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_fill_style(_: &CvContext, ink: &str) { cv_note(format!("fill-style {}", ink)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_fill(_: &CvContext) { cv_note("fill".into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_stroke_style(_: &CvContext, ink: &str) { cv_note(format!("stroke-style {}", ink)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_line_width(_: &CvContext, w: f64) { cv_note(format!("width {}", w)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_dash(_: &CvContext, on: bool) { cv_note(format!("dash {}", on)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_stroke(_: &CvContext) { cv_note("stroke".into()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_font(_: &CvContext, f: &str) { cv_note(format!("font {}", f)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_baseline(_: &CvContext, b: &str) { cv_note(format!("baseline {}", b)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_align(_: &CvContext, a: &str) { cv_note(format!("align {}", a)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_fill_text(_: &CvContext, t: &str, x: f64, y: f64) { cv_note(format!("text {} {} {}", t, x, y)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_measure(_: &CvContext, _: &str) -> f64 { 10.0 }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn cv_fill_rect(_: &CvContext, x: f64, y: f64, w: f64, h: f64) { cv_note(format!("rect {} {} {} {}", x, y, w, h)) }
+        """
+
+:= host_canvas_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        pub type CvCanvas = web_sys::HtmlCanvasElement;
+        #[cfg(target_arch = "wasm32")]
+        pub type CvContext = web_sys::CanvasRenderingContext2d;
+        #[cfg(target_arch = "wasm32")]
+        pub type CvStyle = web_sys::CssStyleDeclaration;
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_document() -> web_sys::Document { web_sys::window().expect("window").document().expect("document") }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_count(target: &str) -> i32 { cv_document().query_selector_all(target).map(|l| l.length() as i32).unwrap_or(0) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_canvas_at(target: &str, i: i32) -> CvCanvas { wasm_bindgen::JsCast::unchecked_into(cv_document().query_selector_all(target).expect("selector").item(i as u32).expect("canvas")) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_ratio() -> f64 { web_sys::window().map(|w| w.device_pixel_ratio()).filter(|r| *r > 0.0).unwrap_or(1.0) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_css_width(c: &CvCanvas) -> f64 { c.client_width() as f64 }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_css_height(c: &CvCanvas) -> f64 { c.client_height() as f64 }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_pixel_size(c: &CvCanvas, w: f64, h: f64) { if c.width() != w as u32 { c.set_width(w as u32) } if c.height() != h as u32 { c.set_height(h as u32) } }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_context_of(c: &CvCanvas) -> CvContext { wasm_bindgen::JsCast::unchecked_into(c.get_context("2d").ok().flatten().expect("2d")) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_style_now() -> CvStyle { web_sys::window().expect("window").get_computed_style(&cv_document().document_element().expect("root")).ok().flatten().expect("style") }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_style_value(s: &CvStyle, name: &str) -> std::rc::Rc<str> { s.get_property_value(name).unwrap_or_default().trim().into() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_scale(c: &CvContext, r: f64) { c.set_transform(r, 0.0, 0.0, r, 0.0, 0.0).unwrap_or(()) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_clear(c: &CvContext, w: f64, h: f64) { c.clear_rect(0.0, 0.0, w, h) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_begin(c: &CvContext) { c.begin_path() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_move(c: &CvContext, x: f64, y: f64) { c.move_to(x, y) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_line(c: &CvContext, x: f64, y: f64) { c.line_to(x, y) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_close(c: &CvContext) { c.close_path() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_alpha(c: &CvContext, a: f64) { c.set_global_alpha(a) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_fill_style(c: &CvContext, ink: &str) { c.set_fill_style_str(ink) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_fill(c: &CvContext) { c.fill() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_stroke_style(c: &CvContext, ink: &str) { c.set_stroke_style_str(ink) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_line_width(c: &CvContext, w: f64) { c.set_line_width(w) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_dash(c: &CvContext, on: bool) { c.set_line_dash(&wasm_bindgen::JsValue::from(if on { js_sys::Array::of2(&3.0.into(), &3.0.into()) } else { js_sys::Array::new() })).unwrap_or(()) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_stroke(c: &CvContext) { c.stroke() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_font(c: &CvContext, f: &str) { c.set_font(f) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_baseline(c: &CvContext, b: &str) { c.set_text_baseline(b) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_align(c: &CvContext, a: &str) { c.set_text_align(a) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_fill_text(c: &CvContext, t: &str, x: f64, y: f64) { c.fill_text(t, x, y).unwrap_or(()) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_measure(c: &CvContext, t: &str) -> f64 { c.measure_text(t).map(|m| m.width()).unwrap_or(0.0) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn cv_fill_rect(c: &CvContext, x: f64, y: f64, w: f64, h: f64) { c.fill_rect(x, y, w, h) }
+        """
+
+:= cv_count (target : string) : i32 = $'cv_count(&*!target)' : i32
+:= cv_canvas_at (target : string) (i : i32) : cv_canvas = $'cv_canvas_at(&*!target, !i)' : cv_canvas
+:= cv_ratio () : f64 = $'cv_ratio()' : f64
+:= cv_css_width (c : cv_canvas) : f64 = $'cv_css_width(&!c)' : f64
+:= cv_css_height (c : cv_canvas) : f64 = $'cv_css_height(&!c)' : f64
+:= cv_pixel_size (c : cv_canvas) (w : f64) (h : f64) : () = $'cv_pixel_size(&!c, !w, !h)' : ()
+:= cv_context_of (c : cv_canvas) : cv_context = $'cv_context_of(&!c)' : cv_context
+:= cv_style_now () : cv_style = $'cv_style_now()' : cv_style
+:= cv_style_value (s : cv_style) (name : string) : string = $'cv_style_value(&!s, &*!name)' : string
+:= cv_scale (c : cv_context) (r : f64) : () = $'cv_scale(&!c, !r)' : ()
+:= cv_clear (c : cv_context) (w : f64) (h : f64) : () = $'cv_clear(&!c, !w, !h)' : ()
+:= cv_begin (c : cv_context) : () = $'cv_begin(&!c)' : ()
+:= cv_move (c : cv_context) (x : f64) (y : f64) : () = $'cv_move(&!c, !x, !y)' : ()
+:= cv_line (c : cv_context) (x : f64) (y : f64) : () = $'cv_line(&!c, !x, !y)' : ()
+:= cv_close (c : cv_context) : () = $'cv_close(&!c)' : ()
+:= cv_alpha (c : cv_context) (a : f64) : () = $'cv_alpha(&!c, !a)' : ()
+:= cv_fill_style (c : cv_context) (ink : string) : () = $'cv_fill_style(&!c, &*!ink)' : ()
+:= cv_fill (c : cv_context) : () = $'cv_fill(&!c)' : ()
+:= cv_stroke_style (c : cv_context) (ink : string) : () = $'cv_stroke_style(&!c, &*!ink)' : ()
+:= cv_line_width (c : cv_context) (w : f64) : () = $'cv_line_width(&!c, !w)' : ()
+:= cv_dash (c : cv_context) (on : bool) : () = $'cv_dash(&!c, !on)' : ()
+:= cv_stroke (c : cv_context) : () = $'cv_stroke(&!c)' : ()
+:= cv_font (c : cv_context) (font : string) : () = $'cv_font(&!c, &*!font)' : ()
+:= cv_baseline (c : cv_context) (b : string) : () = $'cv_baseline(&!c, &*!b)' : ()
+:= cv_align (c : cv_context) (a : string) : () = $'cv_align(&!c, &*!a)' : ()
+:= cv_fill_text (c : cv_context) (t : string) (x : f64) (y : f64) : () = $'cv_fill_text(&!c, &*!t, !x, !y)' : ()
+:= cv_measure (c : cv_context) (t : string) : f64 = $'cv_measure(&!c, &*!t)' : f64
+:= cv_fill_rect (c : cv_context) (x : f64) (y : f64) (w : f64) (h : f64) : () = $'cv_fill_rect(&!c, !x, !y, !w, !h)' : ()
+
+:= known (ink : string) (inks : list string) : list string = ? listm'::contains ink inks ?> inks |: ink :: inks
+
+:= inks_of (shapes : list shape) : list string =
+    ([], shapes) ||> listm::fold (\ inks (s : shape) => known s::ink inks) |> listm::rev
+
+:= colour_of (colours : list (string * string)) (name : string) : string =
+    ("", colours) ||> listm::fold \ found ((n, value) : string * string) => ? n = name ?> value |: found
+
+:= as_drawn (v : f64) : f64 = conv (conv v : f32)
+
+:= last_point (points : list (f64 * f64)) : f64 * f64 =
+    ((0f64, 0f64), points) ||> listm::fold \ _ (p : f64 * f64) => p
+
+:== brush = { context : cv_context; width : f64; height : f64; colours : list (string * string); font : string; mono : string; surface : string }
+
+:= trace (b : brush) (points : list (f64 * f64)) : () =
+    := _ = (!-, points) ||> listm::fold \ moved ((x, y) : f64 * f64) =>
+        := px = as_drawn x * b::width
+        := py = as_drawn y * b::height
+        ? moved ?> cv_line b::context px py |: cv_move b::context px py
+        !+
+    ()
+
+:= stroked (b : brush) (ink : string) (width : f64) (dashed : bool) : () =
+    cv_stroke_style b::context ink
+    cv_line_width b::context width
+    cv_dash b::context dashed
+    cv_stroke b::context
+
+:= paint_shape (b : brush) (s : shape) : () =
+    := c = b::context
+    := ink = colour_of b::colours s::ink
+    cv_begin c
+    trace b s::points
+    cv_alpha c s::alpha
+    := lx, ly = last_point s::points
+    := x = as_drawn lx * b::width
+    := y = as_drawn ly * b::height
+    ?= s::mark ?|
+    | Filled =>
+        cv_close c
+        cv_fill_style c ink
+        cv_fill c
+    | Words text =>
+        cv_font c ("8px " ++# b::font)
+        cv_baseline c "bottom"
+        cv_fill_style c ink
+        cv_fill_text c text x y
+    | Pill text =>
+        cv_font c ("bold 9px " ++# b::mono)
+        := m = cv_measure c text
+        cv_alpha c 0.85f64
+        cv_fill_style c b::surface
+        cv_fill_rect c (x - m - 4f64) (y - 11f64) (m + 4f64) 11f64
+        cv_alpha c s::alpha
+        cv_align c "right"
+        cv_baseline c "bottom"
+        cv_fill_style c ink
+        cv_fill_text c text (x - 2f64) y
+        cv_align c "left"
+    | Solid => stroked b ink 1.3f64 !-
+    | Thin => stroked b ink 1f64 !-
+    | Dashed => stroked b ink 1f64 !+
+
+:= paint_canvas (target : string) (style : cv_style) (colours : list (string * string)) (shapes : list shape) (i : i32) : () =
+    := canvas = cv_canvas_at target i
+    := r = cv_ratio ()
+    := w = cv_css_width canvas
+    := h = cv_css_height canvas
+    ? w <= 0f64 || h <= 0f64
+    ?> ()
+    |:
+        cv_pixel_size canvas (math::floor (w * r + 0.5f64)) (math::floor (h * r + 0.5f64))
+        := c = cv_context_of canvas
+        cv_scale c r
+        cv_clear c w h
+        := b = { context = c; width = w; height = h; colours = colours; font = cv_style_value style "--font"; mono = cv_style_value style "--mono"; surface = cv_style_value style "--surface" }
+        shapes |> listm::iter (paint_shape b)
+        cv_alpha c 1f64
+
+:~ ^ each_canvas (count : i32) (i : i32) (paint : i32 -> ()) : () =
+    ? i >= count ?> () |:
+        paint i
+        each_canvas count (i + 1i32) paint
+
+:= draw_canvas (target : string) (shapes : list shape) : () =
+    host_canvas_native ()
+    host_canvas_web ()
+    := style = cv_style_now ()
+    := colours = inks_of shapes |> listm::map \ (name : string) => name, cv_style_value style name
+    each_canvas (cv_count target) 0i32 (paint_canvas target style colours shapes)
+
+:= two_shapes () : list shape =
+    [
+        { mark = Filled; ink = "--user"; alpha = 0.5f64; points = [ 0f64, 1f64; 0.5f64, 0.25f64 ] }
+        { mark = Thin; ink = "--grid"; alpha = 1f64; points = [ 0f64, 0.5f64; 1f64, 0.5f64 ] }
+        { mark = Solid; ink = "--user"; alpha = 1f64; points = [ 0f64, 0f64 ] }
+    ]
+
+///> rust
+:# a_drawing_names_each_colour_once =
+    inks_of (two_shapes ()) |> _assert_eq [ "--user"; "--grid" ]
+
+:= canvas_log () : string = $'canvas_log()' : string
+
+///> rust
+:# a_canvas_is_drawn_by_name_with_its_colours =
+    draw_canvas "canvas.cpu" [ { mark = Solid; ink = "--user"; alpha = 1f64; points = [ 0f64, 1f64 ] } ]
+    canvas_log ()
+    |> _assert_eq "count canvas.cpu|scale 1|clear 100 50|begin|move 0 50|alpha 1|stroke-style --user|width 1.3|dash false|stroke|alpha 1"
+
+///> rust
+:# a_filled_area_closes_its_path_and_a_pill_draws_its_box_before_its_text =
+    draw_canvas "canvas.mem" [ { mark = Filled; ink = "--mem"; alpha = 0.5f64; points = [ 0f64, 1f64; 1f64, 0f64 ] } ]
+    draw_canvas "canvas.net" [ { mark = Pill "9 Mb/s"; ink = "--nd"; alpha = 1f64; points = [ 0.5f64, 0.5f64 ] } ]
+    := expected =
+        sm'::concat_list ""
+            [
+                "count canvas.mem|scale 1|clear 100 50|begin|move 0 50|line 100 0|alpha 0.5|close|fill-style --mem|fill|alpha 1|"
+                "count canvas.net|scale 1|clear 100 50|begin|move 50 25|alpha 1|font bold 9px --mono|alpha 0.85|fill-style --surface|"
+                "rect 36 14 14 11|alpha 1|align right|baseline bottom|fill-style --nd|text 9 Mb/s 48 25|align left|alpha 1"
+            ]
+    canvas_log () |> _assert_eq expected

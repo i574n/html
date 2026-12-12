@@ -1,0 +1,74 @@
+///- --package .
+:# ui_parity_check static =
+    :< testing
+
+:< sm'_operators
+:< ui_view
+:< ui_parity
+
+:= arm_of \* m. (n : node m) : view_arm =
+    ?= n ?|
+    | LeafNode _ => ArmLeaf
+    | ElementNode _ => ArmElement
+    | FragmentNode _ => ArmFragment
+    | ClickNode _ => ArmClick
+    | ChangeNode _ => ArmChange
+    | KeyNode _ => ArmKey
+    | WheelNode _ => ArmWheel
+    | EdgeNode _ => ArmEdge
+    | InputNode _ => ArmInput
+    | EachNode _ => ArmEach
+    | StreamNode _ => ArmStream
+
+:= next_arm (a : view_arm) : option view_arm =
+    ?= a ?|
+    | ArmLeaf => Some ArmElement
+    | ArmElement => Some ArmFragment
+    | ArmFragment => Some ArmClick
+    | ArmClick => Some ArmChange
+    | ArmChange => Some ArmKey
+    | ArmKey => Some ArmWheel
+    | ArmWheel => Some ArmEdge
+    | ArmEdge => Some ArmInput
+    | ArmInput => Some ArmEach
+    | ArmEach => Some ArmStream
+    | ArmStream => None
+
+:~ ^ arms_from (a : view_arm) (acc : list view_arm) : list view_arm =
+    ?= next_arm a ?|
+    | Some b => arms_from b (a :: acc)
+    | None => listm::rev (a :: acc)
+
+:= all_arms () : list view_arm = arms_from ArmLeaf []
+
+:= stated_arms (rows : list hydrate_row) : list view_arm =
+    rows
+    |> listm::fold
+        (\ (acc : list view_arm) (r : hydrate_row) =>
+            ?= r::site ?|
+            | NodeArm a => listm::append acc [ a ]
+            | KeyAttribute => acc
+        )
+        []
+
+:= missing_from (xs : list view_arm) (ys : list view_arm) : list view_arm =
+    xs |> listm'::filter (\ (a : view_arm) => listm'::contains a ys = !-)
+
+:= stale_arms (rows : list hydrate_row) : list view_arm * list view_arm =
+    := stated = stated_arms rows
+    missing_from (all_arms ()) stated, missing_from stated (all_arms ())
+
+///> rust
+:# every_node_kind_the_view_renders_has_exactly_one_stated_hydration_row =
+    := stated = stated_arms (hydrate_rows ())
+    (stale_arms (hydrate_rows ()), (listm::length stated : i32), (listm::length (all_arms ()) : i32))
+    |> _assert_eq ((([] : list view_arm), ([] : list view_arm)), 11i32, 11i32)
+
+///> rust
+:# a_stated_matrix_that_lost_a_node_kind_is_refused_by_name =
+    := planted = hydrate_rows () |> listm'::filter (\ (r : hydrate_row) => r::site <> NodeArm ArmWheel)
+    stale_arms planted |> _assert_eq ([ ArmWheel ], ([] : list view_arm))
+
+///> rust
+:# an_empty_fragment_is_derived_as_the_fragment_arm =
+    arm_of (FragmentNode ([] : list (node i32))) |> _assert_eq ArmFragment

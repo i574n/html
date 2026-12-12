@@ -291,75 +291,75 @@
     := (v, x) = ?= m::cache g::model ?| | Some v => v, g::model | None => stored m::store (m::compute g::model) g::model
     v, graph { g ?| model = x }
 
-:== probe_model = { a : i32; label : string; doubled : option i32; runs : i32; effects : i32 }
+:== trial_model = { a : i32; label : string; doubled : option i32; runs : i32; effects : i32 }
 
-:= a_signal () : signal probe_model i32 =
-    signal_of 0i32 (\(x : probe_model) => x::a) \(x : probe_model) (v : i32) => { x ?| a = v }
+:= a_signal () : signal trial_model i32 =
+    signal_of 0i32 (\(x : trial_model) => x::a) \(x : trial_model) (v : i32) => { x ?| a = v }
 
-:= label_signal () : signal probe_model string =
-    signal_of 1i32 (\(x : probe_model) => x::label) (\(x : probe_model) (v : string) => { x ?| label = v })
+:= label_signal () : signal trial_model string =
+    signal_of 1i32 (\(x : trial_model) => x::label) (\(x : trial_model) (v : string) => { x ?| label = v })
 
-:= store_doubled (x : probe_model) (v : option i32) : probe_model =
+:= store_doubled (x : trial_model) (v : option i32) : trial_model =
     ?= v ?|
     | Some _ => { x ?| doubled = v; runs = x::runs + 1i32 }
     | None => { x ?| doubled = v }
 
-:= doubled_memo () : memo probe_model i32 =
+:= doubled_memo () : memo trial_model i32 =
     memo {
         deps = [ 0i32 ]
-        compute = \(x : probe_model) => x::a * 2i32
-        cache = \(x : probe_model) => x::doubled
+        compute = \(x : trial_model) => x::a * 2i32
+        cache = \(x : trial_model) => x::doubled
         store = store_doubled
     }
 
-:= probe_start () : probe_model = { a = 0i32; label = ""; doubled = None; runs = 0i32; effects = 0i32 }
+:= trial_start () : trial_model = { a = 0i32; label = ""; doubled = None; runs = 0i32; effects = 0i32 }
 
-:= probe_graph () : graph probe_model =
+:= trial_graph () : graph trial_model =
     react
-        (watch (empty (probe_start ())) (doubled_memo ()))
-        (reaction { deps = [ 0i32 ]; run = \(x : probe_model) => { x ?| effects = x::effects + 1i32 } })
+        (watch (empty (trial_start ())) (doubled_memo ()))
+        (reaction { deps = [ 0i32 ]; run = \(x : trial_model) => { x ?| effects = x::effects + 1i32 } })
 
-:= read_doubled (g : graph probe_model) : i32 * graph probe_model = get_memo g (doubled_memo ())
+:= read_doubled (g : graph trial_model) : i32 * graph trial_model = get_memo g (doubled_memo ())
 
-:= counts (g : graph probe_model) : i32 * i32 = (model_of g)::runs, (model_of g)::effects
+:= counts (g : graph trial_model) : i32 * i32 = (model_of g)::runs, (model_of g)::effects
 
 ///> rust
 :# a_set_recomputes_the_memo_once_and_runs_its_effect_once =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := (six, g) = read_doubled (set g (a_signal ()) 3i32)
     (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
 
 ///> rust
 :# unrelated_and_unchanged_sets_do_nothing =
-    := (_, g) = read_doubled (set (probe_graph ()) (a_signal ()) 3i32)
+    := (_, g) = read_doubled (set (trial_graph ()) (a_signal ()) 3i32)
     := (six, g) = read_doubled (set (set g (label_signal ()) "x") (a_signal ()) 3i32)
     (six, counts g) |> _assert_eq (6i32, (1i32, 1i32))
 
 := memo_deps \* model t. ((memo m) : memo model t) : list i32 = m::deps
 
-:= cached_doubled (x : probe_model) : option i32 = x::doubled
+:= cached_doubled (x : trial_model) : option i32 = x::doubled
 
-:= derived_doubled () : memo probe_model i32 = derived1 (a_signal ()) (\ a => a * 2i32) cached_doubled store_doubled
+:= derived_doubled () : memo trial_model i32 = derived1 (a_signal ()) (\ a => a * 2i32) cached_doubled store_doubled
 
-:= derived_sum () : memo probe_model i32 =
+:= derived_sum () : memo trial_model i32 =
     derived2 (a_signal ()) (label_signal ()) (\ a l => a + sm'::length l) cached_doubled store_doubled
 
-:= sum_handles () : handles probe_model (i32 * (string * ())) =
+:= sum_handles () : handles trial_model (i32 * (string * ())) =
     handle_on (a_signal ()) (handle_on (label_signal ()) (handles_end ()))
 
-:= derived_any_sum () : memo probe_model i32 =
+:= derived_any_sum () : memo trial_model i32 =
     derived (sum_handles ()) (\ ((a, (l, ())) : i32 * (string * ())) => a + sm'::length l) cached_doubled store_doubled
 
-:= any_graph () : graph probe_model = watch (empty (probe_start ())) (derived_any_sum ())
+:= any_graph () : graph trial_model = watch (empty (trial_start ())) (derived_any_sum ())
 
-:= any_sum (g : graph probe_model) : i32 * graph probe_model = get_memo g (derived_any_sum ())
+:= any_sum (g : graph trial_model) : i32 * graph trial_model = get_memo g (derived_any_sum ())
 
-:= after_four () : i32 * graph probe_model =
+:= after_four () : i32 * graph trial_model =
     any_sum (set (snd (any_sum (snd (any_sum (any_graph ()))))) (a_signal ()) 4i32)
 
-:= set_four_abc (g : graph probe_model) : graph probe_model = set (set g (a_signal ()) 4i32) (label_signal ()) "abc"
+:= set_four_abc (g : graph trial_model) : graph trial_model = set (set g (a_signal ()) 4i32) (label_signal ()) "abc"
 
-:= label_only_sum () : memo probe_model i32 =
+:= label_only_sum () : memo trial_model i32 =
     derived
         (handle_on (label_signal ()) (handles_end ()))
         \ ((l, ()) : string * ()) => sm'::length l
@@ -371,7 +371,7 @@
 :# a_variadic_derived_memo_depends_on_every_handle_in_order =
     (
         memo_deps (derived_any_sum ()),
-        handle_ids (handles_end () : handles probe_model ()),
+        handle_ids (handles_end () : handles trial_model ()),
         memo_deps (label_only_sum ())
     )
     |> _assert_eq ([ 0i32; 1i32 ], [], [ 1i32 ])
@@ -401,14 +401,14 @@
     := (seven, g) = any_sum (set g (label_signal ()) "abc")
     (seven, (model_of g)::runs) |> _assert_eq (7i32, 1i32)
 
-:= derived_graph () : graph probe_model =
+:= derived_graph () : graph trial_model =
     react
-        (watch (empty (probe_start ())) (derived_doubled ()))
-        (effect1 (a_signal ()) (\ (x : probe_model) => { x ?| effects = x::effects + 1i32 }))
+        (watch (empty (trial_start ())) (derived_doubled ()))
+        (effect1 (a_signal ()) (\ (x : trial_model) => { x ?| effects = x::effects + 1i32 }))
 
-:= doubled_of (g : graph probe_model) : i32 * graph probe_model = get_memo g (derived_doubled ())
+:= doubled_of (g : graph trial_model) : i32 * graph trial_model = get_memo g (derived_doubled ())
 
-:= after_six () : i32 * graph probe_model = doubled_of (set (snd (doubled_of (derived_graph ()))) (a_signal ()) 3i32)
+:= after_six () : i32 * graph trial_model = doubled_of (set (snd (doubled_of (derived_graph ()))) (a_signal ()) 3i32)
 
 ///> rust
 ///> typescript
@@ -422,17 +422,17 @@
     := (_, g) = doubled_of (set g (label_signal ()) "x")
     (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
 
-:= counted_effect () : reaction probe_model =
+:= counted_effect () : reaction trial_model =
     reaction {
         deps = [ 0i32; 1i32 ]
-        run = \(x : probe_model) => { x ?| effects = x::effects + 1i32 }
+        run = \(x : trial_model) => { x ?| effects = x::effects + 1i32 }
     }
 
-:= batch_graph () : graph probe_model = react (watch (empty (probe_start ())) (derived_any_sum ())) (counted_effect ())
+:= batch_graph () : graph trial_model = react (watch (empty (trial_start ())) (derived_any_sum ())) (counted_effect ())
 
-:= effects_of (g : graph probe_model) : i32 = (model_of g)::effects
+:= effects_of (g : graph trial_model) : i32 = (model_of g)::effects
 
-:= batched_four_abc (g : graph probe_model) : graph probe_model =
+:= batched_four_abc (g : graph trial_model) : graph trial_model =
     commit (batch_set (batch_set (batch_of g) (a_signal ()) 4i32) (label_signal ()) "abc")
 
 ///> rust
@@ -461,19 +461,19 @@
     := pending = batch_set (batch_of (batch_graph ())) (a_signal ()) 4i32
     get_memo pending (derived_any_sum ()) |> ignore
 
-:= bump_by (n : i32) : reaction probe_model =
+:= bump_by (n : i32) : reaction trial_model =
     reaction {
         deps = [ 0i32 ]
-        run = \(x : probe_model) => { x ?| effects = x::effects + n }
+        run = \(x : trial_model) => { x ?| effects = x::effects + n }
     }
 
-:= owned_graph () : graph probe_model =
+:= owned_graph () : graph trial_model =
     react_in
-        (react_in (react (empty (probe_start ())) (bump_by 100i32)) (owner 1i32) (bump_by 1i32))
+        (react_in (react (empty (trial_start ())) (bump_by 100i32)) (owner 1i32) (bump_by 1i32))
         (owner 2i32)
         (bump_by 10i32)
 
-:= effects_after_a (g : graph probe_model) : i32 = effects_of (set g (a_signal ()) 1i32)
+:= effects_after_a (g : graph trial_model) : i32 = effects_of (set g (a_signal ()) 1i32)
 
 ///> rust
 ///> typescript
@@ -497,19 +497,19 @@
 :# an_owner_is_a_typed_handle_not_a_bare_int fails "Unification failure" =
     dispose (owned_graph ()) 1i32 |> ignore
 
-:~ wiped_with_effect (x : probe_model) : probe_model =
+:~ wiped_with_effect (x : trial_model) : trial_model =
     := wiped = store_doubled x None
     { wiped ?| effects = wiped::effects + 1i32 }
 
 := staged_set_probe
-    ((graph g) : graph probe_model) ((signal s) : signal probe_model i32) (v : i32)
-    : graph probe_model
+    ((graph g) : graph trial_model) ((signal s) : signal trial_model i32) (v : i32)
+    : graph trial_model
     =
     ? s::id <> 0i32 || s::read g::model = v ?> graph g |: graph { g ?| model = wiped_with_effect (s::write g::model v) }
 
 ///> rust
 :# a_staged_set_recomputes_the_memo_once_and_runs_its_effect_once =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := (six, g) = read_doubled (staged_set_probe g (a_signal ()) 3i32)
     (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
 
@@ -519,8 +519,8 @@
 
 := ^ id_in (id : i32) (deps : list i32) : bool =
     ?= deps ?|
-    | [] => false
-    | d :: rest => ? id = d ?> true |: id_in id rest
+    | [] => !-
+    | d :: rest => ? id = d ?> !+ |: id_in id rest
 
 := ^ apply_subs \* model. (id : i32) (x : model) (t : subs model) : model =
     ?= t ?|
@@ -535,23 +535,23 @@
     ?> graph g
     |: graph { g ?| model = apply_subs s::id (s::write g::model v) table }
 
-:= probe_subs () : subs probe_model =
-    SubsOn (([ 0i32 ], \ (x : probe_model) => store_doubled x None),
-    SubsOn (([ 0i32 ], \ (x : probe_model) => { x ?| effects = x::effects + 1i32 }),
+:= trial_subs () : subs trial_model =
+    SubsOn (([ 0i32 ], \ (x : trial_model) => store_doubled x None),
+    SubsOn (([ 0i32 ], \ (x : trial_model) => { x ?| effects = x::effects + 1i32 }),
     SubsEnd))
 
-:= staged_probe \* t. (g : graph probe_model) (s : signal probe_model t) (v : t) : graph probe_model =
-    staged_set g s v (probe_subs ())
+:= staged_probe \* t. (g : graph trial_model) (s : signal trial_model t) (v : t) : graph trial_model =
+    staged_set g s v (trial_subs ())
 
 ///> rust
 :# a_generic_staged_set_of_signal_0_recomputes_the_memo_once_and_runs_its_effect_once =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := (six, g) = read_doubled (staged_probe g (a_signal ()) 3i32)
     (six, counts g) |> _assert_eq (6i32, (2i32, 1i32))
 
 ///> rust
 :# a_generic_staged_set_of_signal_1_wipes_no_memo_and_runs_no_effect =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := g = staged_probe g (label_signal ()) "x"
     := (zero, g) = read_doubled g
     (zero, counts g) |> _assert_eq (0i32, (1i32, 0i32))
@@ -566,35 +566,35 @@
 
 := parent_of \* model. ((graph g) : graph model) (o : owner) : option owner = lookup_parent g::parents o
 
-:= start_with (a : i32) : probe_model = { a = a; label = "xyz"; doubled = None; runs = 0i32; effects = 0i32 }
+:= start_with (a : i32) : trial_model = { a = a; label = "xyz"; doubled = None; runs = 0i32; effects = 0i32 }
 
-:= sum_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+:= sum_tracked (t : tracker trial_model) : i32 * tracker trial_model =
     := (a, t) = track t (a_signal ())
     := (l, t) = track t (label_signal ())
     a + sm'::length l, t
 
-:~ with_label (a : i32) (t : tracker probe_model) : i32 * tracker probe_model =
+:~ with_label (a : i32) (t : tracker trial_model) : i32 * tracker trial_model =
     := (l, t) = track t (label_signal ())
     a + sm'::length l, t
 
-:= gated_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+:= gated_tracked (t : tracker trial_model) : i32 * tracker trial_model =
     := (a, t) = track t (a_signal ())
     ? a > 5i32 ?> with_label a t |: a, t
 
-:= twice_tracked (t : tracker probe_model) : i32 * tracker probe_model =
+:= twice_tracked (t : tracker trial_model) : i32 * tracker trial_model =
     := (a, t) = track t (a_signal ())
     := (b, t) = track t (a_signal ())
     a + b, t
 
-:= no_cache (_ : probe_model) : option i32 = None
+:= no_cache (_ : trial_model) : option i32 = None
 
-:= no_store (x : probe_model) (_ : option i32) : probe_model = x
+:= no_store (x : trial_model) (_ : option i32) : trial_model = x
 
-:= auto_sum_of (x : probe_model) : memo probe_model i32 = auto_memo x sum_tracked no_cache no_store
+:= auto_sum_of (x : trial_model) : memo trial_model i32 = auto_memo x sum_tracked no_cache no_store
 
-:= auto_sum_memo () : memo probe_model i32 = auto_sum_of (start_with 0i32)
+:= auto_sum_memo () : memo trial_model i32 = auto_sum_of (start_with 0i32)
 
-:= hand_sum () : memo probe_model i32 =
+:= hand_sum () : memo trial_model i32 =
     derived2 (a_signal ()) (label_signal ()) (\ a l => a + sm'::length l) no_cache no_store
 
 ///> rust
@@ -673,7 +673,7 @@
 :# a_store_field_cannot_be_subscribed_as_a_plain_signal fails "Unification failure" =
     effect1 (name_field ()) (count_by 1i32) |> ignore
 
-:= family_graph () : graph probe_model =
+:= family_graph () : graph trial_model =
     := g = react_in (react_in (owned_graph ()) (owner 3i32) (bump_by 1000i32)) (owner 4i32) (bump_by 10000i32)
     under (under g (owner 3i32) (owner 1i32)) (owner 4i32) (owner 3i32)
 
@@ -822,13 +822,13 @@
 :# a_resource_value_cannot_be_read_outside_suspense fails "Unification failure" =
     value_of (Loading : resource string string) |> ignore
 
-:= three_then_five (g : graph probe_model) : graph probe_model =
+:= three_then_five (g : graph trial_model) : graph trial_model =
     commit (batch_set (batch_set (batch_of g) (a_signal ()) 3i32) (a_signal ()) 5i32)
 
 ///> rust
 ///> typescript
 :# a_batched_repeat_set_of_one_signal_dedupes_to_one_effect =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := (ten, g2) = read_doubled (three_then_five g)
     (ten, counts g2) |> _assert_eq (10i32, (2i32, 1i32))
 
@@ -891,7 +891,7 @@
 
 ///> rust
 :# a_hand_listed_memo_still_clears_on_its_fixed_deps =
-    := (_, g) = read_doubled (probe_graph ())
+    := (_, g) = read_doubled (trial_graph ())
     := (twenty, g2) = read_doubled (set g (a_signal ()) 10i32)
     (twenty, counts g2) |> _assert_eq (20i32, (2i32, 1i32))
 

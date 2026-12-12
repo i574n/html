@@ -33,4 +33,4 @@
 
 ///> rust
 :# the_api_renders_markdown_and_digits =
-    (md_text "x" |> sm'.contains "<p>x</p>", digit_text 7i64, show_i64 1205i64) |> _assert_eq (!+, "7", "1205")
+    (md_text "x" |> sm'::contains "<p>x</p>", digit_text 7i64, show_i64 1205i64) |> _assert_eq (!+, "7", "1205")

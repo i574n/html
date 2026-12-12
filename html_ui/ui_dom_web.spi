@@ -39,6 +39,7 @@
             pub kids: std::cell::RefCell<Vec<std::rc::Rc<FakeNode>>>,
             pub parent: std::cell::RefCell<std::rc::Weak<FakeNode>>,
             pub listeners: std::cell::RefCell<Vec<(String, std::rc::Rc<dyn Fn(DomEvent)>)>>,
+            pub scroll: std::cell::Cell<(f64, f64, f64)>,
         }
         """
 
@@ -54,7 +55,6 @@
             pub ctrl: bool,
             pub alt: bool,
             pub delta_y: f64,
-            pub edge: i32,
             pub target: DomNode,
         }
         """
@@ -123,7 +123,11 @@
                         st[st.length - 1][0][at(-tid - 1)] = sc[at(1)] } } \
                     else if (op === '14') { const p = n(); const tid = n(); const i = n(); \
                         c[at(i)] = g(-tid - 1).cloneNode(true); g(p).appendChild(c[at(i)]) } \
-                    else if (op === '15') { const i = n(); g(i).removeAttribute(t()) } } }")]
+                    else if (op === '15') { const i = n(); g(i).removeAttribute(t()) } \
+                    else if (op === '16') { document.title = t() } \
+                    else if (op === '17') { const nm = t(); const ct = t(); let m = document.getElementsByName(nm)[0]; \
+                        if (!m) { m = document.createElement('meta'); m.setAttribute('name', nm); document.head.appendChild(m) } \
+                        m.setAttribute('content', ct) } } }")]
         extern "C" {
             fn tbl_new(root: Option<web_sys::Node>) -> u32;
             fn tbl_get(h: u32, id: i32) -> Option<web_sys::Node>;
@@ -171,7 +175,7 @@
 := host_fake_native () : () =
     global """
         #[cfg(not(target_arch = "wasm32"))]
-        fn fake(tag: &str, text: &str) -> DomNode { DOM_CREATES.with(|c| c.set(c.get() + 1)); Some(std::rc::Rc::new(FakeNode { tag: tag.to_string(), text: std::cell::RefCell::new(text.to_string()), value: Default::default(), attrs: Default::default(), kids: Default::default(), parent: Default::default(), listeners: Default::default() })) }
+        fn fake(tag: &str, text: &str) -> DomNode { DOM_CREATES.with(|c| c.set(c.get() + 1)); Some(std::rc::Rc::new(FakeNode { tag: tag.to_string(), text: std::cell::RefCell::new(text.to_string()), value: Default::default(), attrs: Default::default(), kids: Default::default(), parent: Default::default(), listeners: Default::default(), scroll: Default::default() })) }
         """
 
 := host_detach_native () : () =
@@ -269,7 +273,7 @@
 := host_deep_native () : () =
     global """
         #[cfg(not(target_arch = "wasm32"))]
-        fn deep(n: &std::rc::Rc<FakeNode>) -> std::rc::Rc<FakeNode> { let c = std::rc::Rc::new(FakeNode { tag: n.tag.clone(), text: std::cell::RefCell::new(n.text.borrow().clone()), value: std::cell::RefCell::new(n.value.borrow().clone()), attrs: std::cell::RefCell::new(n.attrs.borrow().clone()), kids: Default::default(), parent: Default::default(), listeners: Default::default() }); let kids: Vec<std::rc::Rc<FakeNode>> = n.kids.borrow().iter().map(deep).collect(); for k in kids { *k.parent.borrow_mut() = std::rc::Rc::downgrade(&c); c.kids.borrow_mut().push(k) } c }
+        fn deep(n: &std::rc::Rc<FakeNode>) -> std::rc::Rc<FakeNode> { let c = std::rc::Rc::new(FakeNode { tag: n.tag.clone(), text: std::cell::RefCell::new(n.text.borrow().clone()), value: std::cell::RefCell::new(n.value.borrow().clone()), attrs: std::cell::RefCell::new(n.attrs.borrow().clone()), kids: Default::default(), parent: Default::default(), listeners: Default::default(), scroll: Default::default() }); let kids: Vec<std::rc::Rc<FakeNode>> = n.kids.borrow().iter().map(deep).collect(); for k in kids { *k.parent.borrow_mut() = std::rc::Rc::downgrade(&c); c.kids.borrow_mut().push(k) } c }
         """
 
 := host_dom_clone_native () : () =
@@ -318,33 +322,24 @@
         }
         """
 
-:= host_dom_handler_of_native () : () =
+:= host_dom_walk_native () : () =
     global """
         #[cfg(not(target_arch = "wasm32"))]
-        pub fn dom_handler_of(e: &DomEvent, name: &str) -> i32 {
-            let mut cur = e.target.clone();
-            while let Some(c) = cur {
-                let found = c.attrs.borrow().iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
-                if let Some(v) = found { return v.parse().unwrap_or(-1) }
-                cur = c.parent.borrow().upgrade()
-            }
-            -1
-        }
+        pub fn dom_has_attr(n: &DomNode, k: &str) -> bool { n.as_ref().is_some_and(|n| n.attrs.borrow().iter().any(|(x, _)| x == k)) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_parent(n: &DomNode) -> DomNode { n.as_ref().and_then(|n| n.parent.borrow().upgrade()) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_event_target(e: &DomEvent) -> DomNode { e.target.clone() }
         """
 
-:= host_dom_handler_of_web () : () =
+:= host_dom_walk_web () : () =
     global """
         #[cfg(target_arch = "wasm32")]
-        pub fn dom_handler_of(e: &DomEvent, name: &str) -> i32 {
-            let mut cur = e.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
-            while let Some(n) = cur {
-                if let Some(el) = n.dyn_ref::<web_sys::Element>() {
-                    if let Some(v) = el.get_attribute(name) { return v.parse().unwrap_or(-1) }
-                }
-                cur = n.parent_node()
-            }
-            -1
-        }
+        pub fn dom_has_attr(n: &DomNode, k: &str) -> bool { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).is_some_and(|e| e.has_attribute(k)) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_parent(n: &DomNode) -> DomNode { n.as_ref().and_then(|n| n.parent_node()) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_event_target(e: &DomEvent) -> DomNode { e.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok()) }
         """
 
 := host_dom_kid_count_native () : () =
@@ -395,28 +390,24 @@
         pub fn dom_scroll(n: &DomNode, dy: f64) { dom_dispatch(n, "wheel", dom_wheeled(dy)) }
         """
 
-:= host_event_edge_wheel_native () : () =
+:= host_dom_scroll_metrics_native () : () =
     global """
         #[cfg(not(target_arch = "wasm32"))]
-        pub fn event_edge_wheel(_e: &DomEvent) -> std::rc::Rc<str> { std::rc::Rc::from("0") }
+        pub fn dom_scroll_top(n: &DomNode) -> f64 { n.as_ref().map_or(0.0, |n| n.scroll.get().0) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_client_height(n: &DomNode) -> f64 { n.as_ref().map_or(0.0, |n| n.scroll.get().1) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn dom_scroll_height(n: &DomNode) -> f64 { n.as_ref().map_or(0.0, |n| n.scroll.get().2) }
         """
 
-:= host_event_edge_wheel_web () : () =
+:= host_dom_scroll_metrics_web () : () =
     global """
         #[cfg(target_arch = "wasm32")]
-        pub fn event_edge_wheel(e: &DomEvent) -> std::rc::Rc<str> { let dy = match e.dyn_ref::<web_sys::WheelEvent>() { Some(w) => w.delta_y(), None => 0.0 }; let n = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).and_then(|t| t.closest("[data-on-edge]").ok().flatten()); std::rc::Rc::from(match n { Some(n) => { let top = n.scroll_top() as f64; let h = n.client_height() as f64; let full = n.scroll_height() as f64; if dy < 0.0 && top <= 0.0 { "-1" } else if dy > 0.0 && full - top - h <= 1.0 { "1" } else { "0" } } None => "0" }) }
-        """
-
-:= host_event_edge_native () : () =
-    global """
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn event_edge(e: &DomEvent) -> std::rc::Rc<str> { std::rc::Rc::from(if e.edge < 0 { "-1" } else if e.edge > 0 { "1" } else { "0" }) }
-        """
-
-:= host_dom_edged_native () : () =
-    global """
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn dom_edged(side: i32) -> DomEvent { DomEvent { edge: side, ..Default::default() } }
+        pub fn dom_scroll_top(n: &DomNode) -> f64 { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).map_or(0.0, |e| e.scroll_top() as f64) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_client_height(n: &DomNode) -> f64 { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).map_or(0.0, |e| e.client_height() as f64) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn dom_scroll_height(n: &DomNode) -> f64 { n.as_ref().and_then(|n| n.dyn_ref::<web_sys::Element>()).map_or(0.0, |e| e.scroll_height() as f64) }
         """
 
 := host_dom_listen_capture_native () : () =
@@ -428,7 +419,7 @@
 := host_dom_edge_native () : () =
     global """
         #[cfg(not(target_arch = "wasm32"))]
-        pub fn dom_edge(n: &DomNode, side: i32) { dom_dispatch(n, "scroll", dom_edged(side)) }
+        pub fn dom_edge(n: &DomNode, side: i32) { if let Some(c) = n { c.scroll.set((if side < 0 { 0.0 } else if side > 0 { 1000.0 } else { 500.0 }, 100.0, 1100.0)) } dom_dispatch(n, "scroll", DomEvent::default()) }
         """
 
 := host_dom_typed_native () : () =
@@ -607,12 +598,6 @@
         pub fn dom_listen_passive(n: &DomNode, name: &str, h: std::rc::Rc<dyn Fn(DomEvent)>) { if let Some(n) = n { let cb = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| h(e)); let mut o = web_sys::AddEventListenerOptions::new(); o.passive(true); let _ = n.add_event_listener_with_callback_and_add_event_listener_options(name, cb.as_ref().unchecked_ref(), &o); cb.forget() } }
         """
 
-:= host_event_edge_web () : () =
-    global """
-        #[cfg(target_arch = "wasm32")]
-        pub fn event_edge(e: &DomEvent) -> std::rc::Rc<str> { match e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) { Some(el) if el.has_attribute("data-on-edge") => { let top = el.scroll_top() as f64; let h = el.client_height() as f64; let full = el.scroll_height() as f64; let prev = el.get_attribute("data-edge-top").and_then(|v| v.parse::<f64>().ok()); let _ = el.set_attribute("data-edge-top", &top.to_string()); let up = prev.map_or(true, |p| top < p); let down = prev.map_or(true, |p| top > p); std::rc::Rc::from(if top < 2.0 * h && up { "-1" } else if full - top - h < 2.0 * h && down { "1" } else { "0" }) } _ => std::rc::Rc::from("0") } }
-        """
-
 := host_dom_listen_capture_web () : () =
     global """
         #[cfg(target_arch = "wasm32")]
@@ -720,21 +705,50 @@
         pub fn event_detail(e: &DomEvent) -> std::rc::Rc<str> { event_detail_js(e).into() }
         """
 
+:= host_event_form_native () : () =
+    global """
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn event_form(e: &DomEvent, path: &str) -> std::rc::Rc<str> {
+            fn walk(n: &std::rc::Rc<FakeNode>, out: &mut Vec<String>) {
+                for k in n.kids.borrow().iter() {
+                    let name = k.attrs.borrow().iter().find(|(a, _)| a == "name").map(|(_, v)| v.clone());
+                    if let Some(name) = name { out.push(format!("{}={}", name, k.value.borrow())) }
+                    walk(k, out)
+                }
+            }
+            if &*dom_attr(&e.target, "action") != path { return "".into() }
+            let mut out = Vec::new();
+            if let Some(n) = &e.target { walk(n, &mut out) }
+            format!("1{}", out.join("&")).into()
+        }
+        """
+
+:= host_event_form_web () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function event_form_js(e, path) { \
+            const f = e.target; if (!f || !f.getAttribute || f.getAttribute('action') !== path) return ''; \
+            e.preventDefault(); return '1' + new URLSearchParams(new FormData(f)).toString() }")]
+        extern "C" { fn event_form_js(e: &web_sys::Event, path: &str) -> String; }
+        #[cfg(target_arch = "wasm32")]
+        pub fn event_form(e: &DomEvent, path: &str) -> std::rc::Rc<str> { event_form_js(e, path).into() }
+        """
+
 := host_dom_part_1_6 () : () =
     host_event_detail_native ()
     host_event_detail_web ()
+    host_event_form_native ()
+    host_event_form_web ()
     host_dom_dispatch_native ()
-    host_dom_handler_of_native ()
-    host_dom_handler_of_web ()
+    host_dom_walk_native ()
+    host_dom_walk_web ()
     host_dom_kid_count_native ()
     host_event_value_native ()
     host_event_change_native ()
     host_event_key_native ()
     host_event_wheel_native ()
     host_dom_wheeled_native ()
-    host_event_edge_native ()
-    host_event_edge_wheel_native ()
-    host_dom_edged_native ()
+    host_dom_scroll_metrics_native ()
     host_dom_listen_capture_native ()
     host_dom_listen_passive_native ()
     host_dom_typed_native ()
@@ -778,8 +792,7 @@
     host_event_change_web ()
     host_event_key_web ()
     host_event_wheel_web ()
-    host_event_edge_web ()
-    host_event_edge_wheel_web ()
+    host_dom_scroll_metrics_web ()
     host_dom_listen_capture_web ()
     host_dom_listen_passive_web ()
 
@@ -1107,8 +1120,7 @@
     | _ => no_node ()
 
 :~ forget (t : dom_table) (lo : i32) (hi : i32) : () =
-    ? lo < hi
-    ?>
+    ? lo < hi ?>
         put t lo (no_node ())
         forget t (lo + 1i32) hi
     |: ()
@@ -1126,6 +1138,8 @@
     | SetAttr (i, k, v) => set_attr (node_at t i) k v
     | RemoveAttr (i, k) => remove_attr (node_at t i) k
     | SetText (i, s) => set_text (node_at t i) s
+    | SetTitle title => dom_head::set_title title
+    | SetMeta (name, content) => dom_head::upsert_meta name content
     | _ => edit_value t op
 
 := claim_op (t : dom_table) (op : dom_op) : () =
@@ -1171,6 +1185,8 @@
     | SetAttr (i, k, v) => [ "3"; int_token i; k; v ]
     | RemoveAttr (i, k) => [ "15"; int_token i; k ]
     | SetText (i, s) => [ "5"; int_token i; s ]
+    | SetTitle title => [ "16"; title ]
+    | SetMeta (name, content) => [ "17"; name; content ]
     | SetValue (i, v) => [ "6"; int_token i; v ]
     | Remove (i, hi) => [ "7"; int_token i; int_token hi ]
     | _ => []
@@ -1286,24 +1302,6 @@
         Rust = \ () => $'event_wheel(&!e)' : string
     }
 
-:= event_edge (e : dom_event) : string =
-    backend_switch {
-        TypeScript = \ () => $'(() => { const t: any = !e.target; const a = t && t.getAttribute ? t.getAttribute("data-on-edge") : null; \
-            if (typeof a === "string") { const h = t.clientHeight, top = t.scrollTop, prev = t.__edgeTop; t.__edgeTop = top; \
-            const up = prev === undefined || top < prev, down = prev === undefined || top > prev; \
-            return top < 2 * h && up ? "-1" : (t.scrollHeight - top - h < 2 * h && down ? "1" : "0") } return "0" })()' : string
-        Rust = \ () => $'event_edge(&!e)' : string
-    }
-
-:= event_edge_wheel (e : dom_event) : string =
-    backend_switch {
-        TypeScript = \ () => $'(() => { let n: any = !e.target; const marked = (x: any) => typeof (x.getAttribute ? x.getAttribute("data-on-edge") : null) === "string"; \
-            while (n && marked(n) === false) { n = n.parentNode } \
-            if (n == null) { return "0" } const dy = !e.deltaY; if (dy < 0 && n.scrollTop <= 0) { return "-1" } \
-            return dy > 0 && n.scrollHeight - n.scrollTop - n.clientHeight <= 1 ? "1" : "0" })()' : string
-        Rust = \ () => $'event_edge_wheel(&!e)' : string
-    }
-
 := add_capture_listener (node : dom_node) (name : string) (h : dom_event -> ()) : () =
     backend_switch {
         TypeScript = \ () => $'!node.addEventListener(!name, !h, { capture: true, passive: true })' : ()
@@ -1381,6 +1379,8 @@
                         dom_append(&get(p), &get(i))
                     }
                     "15" => { let i = tok_n(&mut it); dom_remove_attr(&get(i), tok_s(&mut it)) }
+                    "16" => { spiral_dom_set_title(tok_s(&mut it)) }
+                    "17" => { let n = tok_s(&mut it); spiral_dom_upsert_meta(n, tok_s(&mut it)) }
                     _ => {}
                 }
             }
@@ -1395,18 +1395,117 @@
         Rust = \ () =>
             rust_dom ()
             host_dom_apply_encoded ()
+            dom_head::dom_head_globals ()
             := text = encoded ops
             $'dom_apply_encoded(&!table, &*!text)' : ()
     }
 
-:= handler_of (e : dom_event) (name : string) : i32 =
+:= same_node (a : dom_node) (b : dom_node) : bool =
     backend_switch {
-        TypeScript = \ () =>
-            $'(() => { let n: any = !e.target; while (n) { if (n.getAttribute && typeof n.getAttribute(!name) === \
-                "string") { return Number(n.getAttribute(!name)) } n = n.parentNode } return -1 })()'
-            : i32
-        Rust = \ () => $'dom_handler_of(&!e, &*!name)' : i32
+        TypeScript = \ () => $'Object.is(!a, !b)' : bool
+        Rust = \ () => $'dom_same(&!a, &!b)' : bool
     }
+
+:= node_has_attr (node : dom_node) (name : string) : bool =
+    backend_switch {
+        TypeScript = \ () => $'typeof (!node && !node.getAttribute ? !node.getAttribute(!name) : null) === "string"' : bool
+        Rust = \ () => $'dom_has_attr(&!node, &*!name)' : bool
+    }
+
+:= node_parent (node : dom_node) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'(!node ? (!node.parentNode ?? null) : null)' : dom_node
+        Rust = \ () => $'dom_parent(&!node)' : dom_node
+    }
+
+:= event_target_node (e : dom_event) : dom_node =
+    backend_switch {
+        TypeScript = \ () => $'(!e.target ?? null)' : dom_node
+        Rust = \ () => $'dom_event_target(&!e)' : dom_node
+    }
+
+:= handler_value (node : dom_node) (name : string) : i32 =
+    := parsed : option i32 = sm'::trim (attr_of node name) |> convert::try_convert
+    ?= parsed ?|
+    | Some v => v
+    | None => -1i32
+
+:= node_scroll_top (node : dom_node) : f64 =
+    backend_switch {
+        TypeScript = \ () => $'Number((!node && !node.scrollTop) || 0)' : f64
+        Rust = \ () => $'dom_scroll_top(&!node)' : f64
+    }
+
+:= node_client_height (node : dom_node) : f64 =
+    backend_switch {
+        TypeScript = \ () => $'Number((!node && !node.clientHeight) || 0)' : f64
+        Rust = \ () => $'dom_client_height(&!node)' : f64
+    }
+
+:= node_scroll_height (node : dom_node) : f64 =
+    backend_switch {
+        TypeScript = \ () => $'Number((!node && !node.scrollHeight) || 0)' : f64
+        Rust = \ () => $'dom_scroll_height(&!node)' : f64
+    }
+
+:= moved_up (prev : option f64) (top : f64) : bool =
+    ?= prev ?|
+    | Some p => top < p
+    | None => !+
+
+:= moved_down (prev : option f64) (top : f64) : bool =
+    ?= prev ?|
+    | Some p => top > p
+    | None => !+
+
+:= edge_side (top : f64) (height : f64) (full : f64) (prev : option f64) : string =
+    ? top < 2.0f64 * height && moved_up prev top
+    ?> "-1"
+    |? full - top - height < 2.0f64 * height && moved_down prev top
+    ?> "1"
+    |: "0"
+
+:= event_edge (e : dom_event) : string =
+    := node = event_target_node e
+    ? node_has_attr node "data-on-edge" = !-
+    ?> "0"
+    |:
+        := top = node_scroll_top node
+        := prev : option f64 = sm'::trim (attr_of node "data-edge-top") |> convert::try_convert
+        set_attr node "data-edge-top" (sm'::obj_to_string top)
+        edge_side top (node_client_height node) (node_scroll_height node) prev
+
+:~ ^ edge_owner (node : dom_node) : dom_node =
+    ? node_present node = !-
+    ?> node
+    |? node_has_attr node "data-on-edge"
+    ?> node
+    |: edge_owner (node_parent node)
+
+:= wheel_edge_side (sign : string) (top : f64) (height : f64) (full : f64) : string =
+    ? sign = "-1" && top <= 0.0f64
+    ?> "-1"
+    |? sign = "1" && full - top - height <= 1.0f64
+    ?> "1"
+    |: "0"
+
+:= event_edge_wheel (e : dom_event) : string =
+    := node = edge_owner (event_target_node e)
+    ? node_present node = !-
+    ?> "0"
+    |: wheel_edge_side (event_wheel e) (node_scroll_top node) (node_client_height node) (node_scroll_height node)
+
+:~ ^ handler_from (root : dom_node) (name : string) (node : dom_node) (found : i32) : i32 =
+    ? node_present node = !-
+    ?> -1i32
+    |? same_node node root
+    ?> found
+    |:
+        := reset = ? node_has_attr node "data-ui-root" ?> -1i32 |: found
+        := next = ? reset < 0i32 && node_has_attr node name ?> handler_value node name |: reset
+        handler_from root name (node_parent node) next
+
+:= handler_of (root : dom_node) (e : dom_event) (name : string) : i32 = handler_from root name (event_target_node e) (-1i32)
 
 := on_dom_click \* m. (s : app_state m) (i : i32) : () =
     := written, g = take_written (click (state_graph s) (state_mounted s) i)
@@ -1421,11 +1520,11 @@
     store s g st
 
 := on_delegated_click \* m. (s : app_state m) (e : dom_event) : () =
-    := i = handler_of e "data-on-click"
+    := i = handler_of (node_at (state_table s) 0i32) e "data-on-click"
     ? i >= 0i32 ?> on_dom_click s i |: ()
 
 := on_delegated_text \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
-    := i = handler_of e name
+    := i = handler_of (node_at (state_table s) 0i32) e name
     ? i >= 0i32 ?> on_dom_input s i (read e) |: ()
 
 := on_delegated_sign \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
@@ -1438,6 +1537,7 @@
 
 := delegate \* m. (s : app_state m) : () =
     := root = node_at (state_table s) 0i32
+    set_attr root "data-ui-root" ""
     listen root ClickEvent (on_delegated_click s)
     listen root InputEvent (on_delegated_text s "data-on-input" event_value)
     listen root ChangeEvent (on_delegated_text s "data-on-change" event_change)
@@ -1465,8 +1565,150 @@
         Rust = \ () => $'event_detail(&!e)' : string
     }
 
+:= event_form (e : dom_event) (path : string) : string =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(() => { const f: any = !e.target; if (f.getAttribute("action") === !path) { \
+                !e.preventDefault(); return "1" + new URLSearchParams(new FormData(f) as any).toString() } return "" })()'
+            : string
+        Rust = \ () => $'event_form(&!e, &*!path)' : string
+    }
+
+:= on_form \* m. (s : app_state m) (path : string) (f : string -> graph m -> graph m) : () =
+    add_listener (node_at (state_table s) 0i32) "submit" \ e =>
+        := got = event_form e path
+        ? got = "" ?> () |: on_dom_push s (f (sm'::substring 1i32 ((sm'::length got : i32) - 1i32) got))
+
 := on_custom \* m. (s : app_state m) (name : string) (f : string -> graph m -> graph m) : () =
     add_listener (node_at (state_table s) 0i32) name \ e => on_dom_push s (f (event_detail e))
+
+:= host_web_state () : () =
+    global """
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function js_st_get(k) { try { const v = localStorage.getItem(k); return v === null ? '' : v } catch (e) { return '' } } \
+            export function js_st_set(k, v) { try { localStorage.setItem(k, v) } catch (e) {} } \
+            export function js_send(m, u, b, ev) { const fire = d => document.body.dispatchEvent(new CustomEvent(ev, { detail: d })); \
+                const init = m === 'GET' ? { cache: 'no-store' } : { method: m, body: b, keepalive: true }; \
+                fetch(u, init).then(r => r.text().then(t => fire('ok ' + r.status + String.fromCharCode(10) + t))).catch(e => fire('error ' + e)) } \
+            export function js_every(ms, ev) { setInterval(() => document.body.dispatchEvent(new CustomEvent(ev, { detail: '' })), ms) }")]
+        extern "C" {
+            fn js_st_get(k: &str) -> String;
+            fn js_st_set(k: &str, v: &str);
+            fn js_send(m: &str, u: &str, b: &str, ev: &str);
+            fn js_every(ms: i32, ev: &str);
+        }
+        #[cfg(target_arch = "wasm32")]
+        pub fn web_st_get(k: &str) -> std::rc::Rc<str> { js_st_get(k).into() }
+        #[cfg(target_arch = "wasm32")]
+        pub fn web_st_set(k: &str, v: &str) { js_st_set(k, v) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn web_send(m: &str, u: &str, b: &str, ev: &str) { js_send(m, u, b, ev) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn web_every(ms: i32, ev: &str) { js_every(ms, ev) }
+        #[cfg(target_arch = "wasm32")]
+        pub fn web_sent_last() -> std::rc::Rc<str> { "".into() }
+        #[cfg(not(target_arch = "wasm32"))]
+        thread_local! {
+            static WEB_STORE: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+            static WEB_SENT: std::cell::RefCell<Vec<String>> = Default::default();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn web_st_get(k: &str) -> std::rc::Rc<str> { WEB_STORE.with(|s| s.borrow().get(k).cloned().unwrap_or_default()).into() }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn web_st_set(k: &str, v: &str) { WEB_STORE.with(|s| { s.borrow_mut().insert(k.to_string(), v.to_string()); }) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn web_send(m: &str, u: &str, b: &str, ev: &str) { WEB_SENT.with(|s| s.borrow_mut().push(format!("{m} {u} {ev} {b}"))) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn web_every(ms: i32, ev: &str) { WEB_SENT.with(|s| s.borrow_mut().push(format!("EVERY {ms} {ev}"))) }
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn web_sent_last() -> std::rc::Rc<str> { WEB_SENT.with(|s| s.borrow().last().cloned().unwrap_or_default()).into() }
+        """
+
+:= storage_get (key : string) : string =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(typeof window === "undefined" ? (((globalThis as any).__htmlUiStore || ((globalThis as \
+                any).__htmlUiStore = new Map())).get(!key) || "") : (window.localStorage.getItem(!key) || ""))' : string
+        Rust = \ () =>
+            host_web_state ()
+            $'web_st_get(&!key)' : string
+    }
+
+:= storage_set (key : string) (value : string) : () =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(typeof window === "undefined" ? void ((globalThis as any).__htmlUiStore || ((globalThis as \
+                any).__htmlUiStore = new Map())).set(!key, !value) : void window.localStorage.setItem(!key, !value))'
+            : ()
+        Rust = \ () =>
+            host_web_state ()
+            $'web_st_set(&!key, &!value)' : ()
+    }
+
+:= web_send (method : string) (url : string) (body : string) (reply_event : string) : () =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(typeof window === "undefined" ? void ((globalThis as any).__htmlUiSent || ((globalThis as \
+                any).__htmlUiSent = [])).push(!method + " " + !url + " " + !reply_event + " " + !body) : void \
+                fetch(!url, !method === "GET" ? { cache: "no-store" } : { method: !method, body: !body, \
+                keepalive: true }).then((r: any) => r.text().then((t: string) => document.body.dispatchEvent(new \
+                CustomEvent(!reply_event, { detail: "ok " + r.status + String.fromCharCode(10) + t })))).catch((e: \
+                any) => document.body.dispatchEvent(new CustomEvent(!reply_event, { detail: "error " + e }))))' : ()
+        Rust = \ () =>
+            host_web_state ()
+            $'web_send(&!method, &!url, &!body, &!reply_event)' : ()
+    }
+
+:= post_text (url : string) (body : string) (reply_event : string) : () = web_send "POST" url body reply_event
+
+:= fetch_text (url : string) (reply_event : string) : () = web_send "GET" url "" reply_event
+
+:= every_ms (ms : i32) (tick_event : string) : () =
+    backend_switch {
+        TypeScript = \ () =>
+            $'(typeof window === "undefined" ? void ((globalThis as any).__htmlUiSent || ((globalThis as \
+                any).__htmlUiSent = [])).push("EVERY " + !ms + " " + !tick_event) : void setInterval(() => \
+                document.body.dispatchEvent(new CustomEvent(!tick_event, { detail: "" })), !ms))' : ()
+        Rust = \ () =>
+            host_web_state ()
+            $'web_every(!ms, &!tick_event)' : ()
+    }
+
+:= sent_last () : string =
+    backend_switch {
+        TypeScript = \ () => $'((((globalThis as any).__htmlUiSent || []) as string[]).slice(-1)[0] || "")' : string
+        Rust = \ () =>
+            host_web_state ()
+            $'web_sent_last()' : string
+    }
+
+:| web_reply =
+    | Replied : i32 * string
+    | Failed : string
+
+:= after_prefix (n : i32) (s : string) : string =
+    := size : i32 = sm'::length s
+    ? size <= n ?> "" |: sm'::substring n (size - n) s
+
+:= first_line (lines : list string) : string =
+    ?= lines ?|
+    | s :: _ => s
+    | [] => ""
+
+:= other_lines (lines : list string) : string =
+    ?= lines ?|
+    | _ :: rest => sm'::concat_list "\n" rest
+    | [] => ""
+
+:= reply_of (detail : string) : web_reply =
+    ? sm'::starts_with "ok " detail ?>
+        := lines = sm'::split_list "\n" (after_prefix 3i32 detail)
+        ?= (convert::try_convert (first_line lines) : option i32) ?|
+        | Some n => Replied (n, other_lines lines)
+        | None => Failed ("no status in: " ++# detail)
+    |? sm'::starts_with "error " detail
+    ?> Failed (after_prefix 6i32 detail)
+    |: Failed ("not a reply: " ++# detail)
 
 := on_hash \* m. (s : app_state m) (f : string -> graph m -> graph m) : () =
     on_hash_change (\ () => on_dom_push s (f (location_hash ())))
@@ -1489,12 +1731,6 @@
     backend_switch {
         TypeScript = \ () => $'String(!node.textContent)' : string
         Rust = \ () => $'dom_text(&!node)' : string
-    }
-
-:= same_node (a : dom_node) (b : dom_node) : bool =
-    backend_switch {
-        TypeScript = \ () => $'Object.is(!a, !b)' : bool
-        Rust = \ () => $'dom_same(&!a, &!b)' : bool
     }
 
 := install_fake_element () : () =
@@ -1547,9 +1783,10 @@
 
 := install_fake_edge () : () =
     $'{ const g: any = globalThis, m = g.fakeEl; g.fakeEl = (t: any) => Object.assign(m(t), \
-        { edge(side) { this.clientHeight = 100; this.scrollHeight = 1100; this.scrollTop = side < 0 ? 0 : (side > 0 ? 1000 : 500); \
-        this.fire("scroll", { target: this }) }, \
-        scrollAt(top) { this.clientHeight = 100; this.scrollHeight = 1100; this.scrollTop = top; this.fire("scroll", { target: this }) } }) }'
+        { edge(side) { this.clientHeight = 100; this.scrollHeight = 1100; \
+        this.scrollTop = side < 0 ? 0 : (side > 0 ? 1000 : 500); \
+        this.fire("scroll", { target: this }) }, scrollAt(top) { this.clientHeight = 100; this.scrollHeight = 1100; \
+        this.scrollTop = top; this.fire("scroll", { target: this }) } }) }'
     : ()
 
 := install_fake_child_nodes () : () =
@@ -1588,18 +1825,29 @@
         Rust = \ () => element_node "root"
     }
 
-:= counter_table (g : graph probe_model) : dom_table * mounted probe_model =
+:= counter_table (g : graph trial_model) : dom_table * mounted trial_model =
     := table = new_table (fake_document ())
     := m = mount_counter g
     apply_all table (ops_of m)
     table, m
 
-:= after_set (g : graph probe_model) (table : dom_table) (m : mounted probe_model) : () =
+:= after_set (g : graph trial_model) (table : dom_table) (m : mounted trial_model) : () =
     apply_all table (fst (refresh (set g (a_signal ()) 7i32) m))
+
+:= web_start () : () =
+    backend_switch {
+        TypeScript = \ () => ()
+        Rust = \ () =>
+            global """
+                #[cfg(target_arch = "wasm32")]
+                #[wasm_bindgen::prelude::wasm_bindgen(start)]
+                pub fn web_start() { spiral_main(); }
+                """
+    }
 
 ///> typescript
 :# a_set_rewrites_the_same_text_node_in_place =
-    := g = probe_graph ()
+    := g = trial_graph ()
     := (table, m) = counter_table g
     := before = node_at table 4i32
     after_set g table m
@@ -1607,7 +1855,7 @@
 
 ///> rust
 :# a_set_rewrites_the_same_text_node_in_place_on_rust =
-    := g = probe_graph ()
+    := g = trial_graph ()
     := (table, m) = counter_table g
     := before = node_at table 4i32
     after_set g table m
@@ -1619,8 +1867,8 @@
         Rust = \ () => $'dom_click(&!node)' : ()
     }
 
-:= clicker_app (t : dom_table) : app_state probe_model =
-    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (clicker_view ()) (start ())) t
+:= clicker_app (t : dom_table) : app_state trial_model =
+    start_app (trial_graph ()) (mount (trial_graph ()) 0i32 (clicker_view ()) (start ())) t
 
 := clicked_text () : bool * string =
     := t = new_table (fake_document ())
@@ -1637,14 +1885,33 @@
 :# a_dom_click_runs_the_handler_and_rewrites_the_same_text_node_on_rust =
     clicked_text () |> _assert_eq (!+, "1")
 
+:= nested_clicks () : bool * string =
+    := outer = new_table (fake_document ())
+    := _ = clicker_app outer
+    := before = text_of (node_at outer 3i32)
+    := hole = element_node "div"
+    append_to (node_at outer 1i32) hole
+    := inner = new_table hole
+    := _ = clicker_app inner
+    click_node (node_at inner 4i32)
+    text_of (node_at outer 3i32) = before, text_of (node_at inner 3i32)
+
+///> typescript
+:# a_click_in_a_nested_app_runs_only_its_own_handler =
+    nested_clicks () |> _assert_eq (!+, "1")
+
+///> rust
+:# a_click_in_a_nested_app_runs_only_its_own_handler_on_rust =
+    nested_clicks () |> _assert_eq (!+, "1")
+
 ///> typescript
 :# attributes_reach_the_dom_unescaped =
-    := (table, _) = counter_table (probe_graph ())
+    := (table, _) = counter_table (trial_graph ())
     (attr_of (node_at table 1i32) "class", attr_of (node_at table 9i32) "href") |> _assert_eq ("app", "/docs?a=1&b=2")
 
 ///> rust
 :# attributes_reach_the_dom_unescaped_on_rust =
-    := (table, _) = counter_table (probe_graph ())
+    := (table, _) = counter_table (trial_graph ())
     (attr_of (node_at table 1i32) "class", attr_of (node_at table 9i32) "href") |> _assert_eq ("app", "/docs?a=1&b=2")
 
 := type_node (node : dom_node) (v : string) : () =
@@ -1659,8 +1926,8 @@
         Rust = \ () => $'dom_value(&!node)' : string
     }
 
-:= echo_app (t : dom_table) : app_state probe_model =
-    start_app (probe_graph ()) (mount (probe_graph ()) 0i32 (echo_view ()) (start ())) t
+:= echo_app (t : dom_table) : app_state trial_model =
+    start_app (trial_graph ()) (mount (trial_graph ()) 0i32 (echo_view ()) (start ())) t
 
 := typed_text () : bool * string * string =
     := t = new_table (fake_document ())
@@ -1725,18 +1992,18 @@
     := ops = fst (refresh (rows_graph [ "a"; "c" ]) m)
     ?= removed_range ops ?|
     | Some (i, hi) =>
-        := held = empty_at t i = false
+        := held = empty_at t i = !-
         ? batched ?> commit t ops |: apply_all t ops
         held, hi > i + 1i32, empty_at t i && empty_at t (hi - 1i32)
     | None => !-, !-, !-
 
 ///> typescript
 :# a_removed_row_leaves_the_node_table =
-    forgets_a_removed_row false |> _assert_eq (!+, !+, !+)
+    forgets_a_removed_row !- |> _assert_eq (!+, !+, !+)
 
 ///> rust
 :# a_removed_row_leaves_the_node_table_on_rust =
-    (forgets_a_removed_row false, forgets_a_removed_row true) |> _assert_eq ((!+, !+, !+), (!+, !+, !+))
+    (forgets_a_removed_row !-, forgets_a_removed_row !+) |> _assert_eq ((!+, !+, !+), (!+, !+, !+))
 
 := rows_committed (a : list string) (b : list string) : dom_table =
     := t = new_table (fake_document ())
@@ -1828,7 +2095,7 @@
     t
 
 := picked_dom () : string * string =
-    := t = started (probe_graph ()) (picker_view ())
+    := t = started (trial_graph ()) (picker_view ())
     choose_node (node_at t 3i32) "b"
     := chosen = text_of (node_at t 9i32)
     press_node (node_at t 8i32) "Enter"
@@ -1843,7 +2110,7 @@
     picked_dom () |> _assert_eq ("b", "enter")
 
 := wheeled_dom () : string * string =
-    := t = started (probe_graph ()) (wheel_view ())
+    := t = started (trial_graph ()) (wheel_view ())
     scroll_node (node_at t 2i32) (0.0 - 3.0)
     := up = text_of (node_at t 3i32)
     scroll_node (node_at t 2i32) 120.0
@@ -1858,7 +2125,7 @@
     wheeled_dom () |> _assert_eq ("-1", "1")
 
 := edged_dom () : string * string * string =
-    := t = started (probe_graph ()) (edge_view ())
+    := t = started (trial_graph ()) (edge_view ())
     edge_node (node_at t 2i32) (0i32 - 1i32)
     := top = text_of (node_at t 3i32)
     edge_node (node_at t 2i32) 0i32
@@ -1890,7 +2157,7 @@
 := claimed (a : dom_table) (b : dom_table) (i : i32) : bool = same_node (node_at a i) (node_at b i)
 
 := hydrated_click () : bool * bool * string =
-    := s, c = hydrated_pair (probe_graph ()) (clicker_view ())
+    := s, c = hydrated_pair (trial_graph ()) (clicker_view ())
     := held = claimed s c 3i32
     click_node (node_at c 4i32)
     held, claimed s c 4i32, text_of (node_at s 3i32)
@@ -1907,9 +2174,9 @@
     snd (hydrate_checked g st t) |> listm::map mismatch_text
 
 := tampered_hydration (tamper : bool) : list string =
-    := root, s, m = served (probe_graph ()) (clicker_view ())
+    := root, s, m = served (trial_graph ()) (clicker_view ())
     := _ = ? tamper ?> set_text (node_at s 3i32) "tampered" |: ()
-    mismatch_texts (probe_graph ()) m (new_table root)
+    mismatch_texts (trial_graph ()) m (new_table root)
 
 ///> typescript
 :# a_hydration_over_tampered_server_text_names_one_mismatch_and_a_clean_one_names_none =
@@ -1930,12 +2197,12 @@
 ///> typescript
 :# keyed_rows_hydrate_onto_the_server_row_with_their_data_key =
     := ~items = [ "a"; "b" ]
-    hydrated_rows items |> _assert_eq (!+, !+, "b", "a")
+    hydrated_rows items |> _assert_eq (!+, !+, "a", "b")
 
 ///> rust
 :# keyed_rows_hydrate_onto_the_server_row_with_their_data_key_on_rust =
     := ~items = [ "a"; "b" ]
-    hydrated_rows items |> _assert_eq (!+, !+, "b", "a")
+    hydrated_rows items |> _assert_eq (!+, !+, "a", "b")
 
 := void_tag (tag : string) : bool = listm'::contains tag [ "input"; "br"; "img"; "hr"; "meta"; "link" ]
 
@@ -2033,7 +2300,7 @@
     client, (listm::length (snd found) : i32)
 
 := ssr_clicked () : i32 * i32 * bool * string =
-    := c, misses = ssr_hydrated (probe_graph ()) (clicker_view ())
+    := c, misses = ssr_hydrated (trial_graph ()) (clicker_view ())
     := before = node_at c 3i32
     click_node (node_at c 4i32)
     misses, creates (), same_node before (node_at c 3i32), text_of (node_at c 3i32)
@@ -2047,7 +2314,7 @@
     ssr_clicked () |> _assert_eq (0i32, 0i32, !+, "1")
 
 := ssr_typed () : i32 * i32 * bool * string =
-    := c, misses = ssr_hydrated (probe_graph ()) (echo_view ())
+    := c, misses = ssr_hydrated (trial_graph ()) (echo_view ())
     := before = node_at c 4i32
     type_node (node_at c 3i32) "hi"
     misses, creates (), same_node before (node_at c 4i32), text_of (node_at c 4i32)
@@ -2066,7 +2333,7 @@
     signal {
         id = 0i32
         read = \(x : pick_model) => x::items
-        write = \(x : pick_model) (v : list string) => { x with items = v }
+        write = \(x : pick_model) (v : list string) => { x ?| items = v }
         lineage = []
     }
 
@@ -2074,7 +2341,7 @@
     signal {
         id = 1i32
         read = \(x : pick_model) => x::picked
-        write = \(x : pick_model) (v : string) => { x with picked = v }
+        write = \(x : pick_model) (v : string) => { x ?| picked = v }
         lineage = []
     }
 
@@ -2185,7 +2452,7 @@
 :# an_app_can_mount_into_a_named_element =
     := found = found_of (node_by_id "weather-tab")
     (found::present, found::tag)
-    |> _assert_eq (true, "div")
+    |> _assert_eq (!+, "div")
 
 ///> typescript
 :# a_logged_line_reaches_the_console_host =
@@ -2217,14 +2484,16 @@
 :# a_bound_hash_signal_takes_the_current_hash_then_follows_hash_changes_on_rust =
     hash_bound () |> _assert_eq ("#first", "#tab=3")
 
-:= edge_log (e : edge_event) (g : graph probe_model) : graph probe_model = set g (label_signal ()) (get g (label_signal ()) ++# sm'::obj_to_string e::side ++# ";")
+:= edge_log (e : edge_event) (g : graph trial_model) : graph trial_model =
+    set g (label_signal ()) (get g (label_signal ()) ++# sm'::obj_to_string e::side ++# ";")
 
-:= edge_log_view () : view probe_model flow = el (Basic DivTag) [] [ on_edge edge_log (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
+:= edge_log_view () : view trial_model flow =
+    el (Basic DivTag) [] [ on_edge edge_log (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
 
 := scroll_at (node : dom_node) (top : i32) : () = $'!node.scrollAt(!top)' : ()
 
 := edge_moves () : string =
-    := t = started (probe_graph ()) (edge_log_view ())
+    := t = started (trial_graph ()) (edge_log_view ())
     := n = node_at t 2i32
     scroll_at n 500i32
     scroll_at n 100i32
@@ -2238,3 +2507,84 @@
 ///> typescript
 :# an_edge_fires_only_while_moving_toward_it_and_a_wheel_at_the_top_still_grows =
     edge_moves () |> _assert_eq "-1;1;-1;-1;"
+
+:= headed_page () : view trial_model flow =
+    headed [ ui_head::Title "Status"; ui_head::Meta ("description", "all items") ] (
+        el (Basic DivTag) [] [ headed [ ui_head::Title "Status - node-a" ] (el (Basic ParaTag) [] [ text "a" ]) ]
+    )
+
+:= committed_head () : string * string =
+    := t = new_table (fake_document ())
+    commit t (ops_of (mount (trial_graph ()) 0i32 (headed_page ()) (start ())))
+    dom_head::document_title (), dom_head::document_meta "description"
+
+:= applied_head () : string * string =
+    := t = new_table (fake_document ())
+    apply_all t (ops_of (mount (trial_graph ()) 0i32 (headed_page ()) (start ())))
+    dom_head::document_title (), dom_head::document_meta "description"
+
+///> rust
+:# a_committed_headed_view_sets_the_live_title_and_meta_and_the_inner_title_wins_on_rust =
+    committed_head () |> _assert_eq ("Status - node-a", "all items")
+
+///> rust
+:# per_op_apply_sets_the_same_title_and_meta_as_the_encoded_batch_on_rust =
+    applied_head () |> _assert_eq (committed_head ())
+
+:= web_state_cases () : string * string * string * string =
+    storage_set "fleetSplit" "0.4"
+    post_text "view-state" "{\"a\":1}" "saved"
+    := posted = sent_last ()
+    every_ms 1500i32 "tick"
+    (storage_get "fleetSplit", storage_get "missing", posted, sent_last ())
+
+///> rust
+:# storage_round_trips_and_sends_are_recorded_off_the_browser =
+    web_state_cases () |> _assert_eq ("0.4", "", "POST view-state saved {\"a\":1}", "EVERY 1500 tick")
+
+///> typescript
+:# storage_round_trips_and_sends_are_recorded_off_the_browser_on_typescript =
+    web_state_cases () |> _assert_eq ("0.4", "", "POST view-state saved {\"a\":1}", "EVERY 1500 tick")
+
+///> rust
+:# a_reply_reads_its_status_and_body_or_its_failure =
+    := good = reply_of "ok 200\n{\"x\":1}\nok 2"
+    := bad = reply_of "error TypeError: failed"
+    (good, bad, reply_of "nonsense", reply_of "ok x\n")
+    |> _assert_eq (
+        Replied (200i32, "{\"x\":1}\nok 2"),
+        Failed "TypeError: failed",
+        Failed "not a reply: nonsense",
+        Failed "no status in: ok x\n"
+    )
+
+:== posted_model = { typed : string; posted : string }
+
+:= typed_signal () : signal posted_model string =
+    signal_of 0i32 (\ (x : posted_model) => x::typed) (\ (x : posted_model) (v : string) => { x ?| typed = v })
+
+:= posted_signal () : signal posted_model string =
+    signal_of 1i32 (\ (x : posted_model) => x::posted) (\ (x : posted_model) (v : string) => { x ?| posted = v })
+
+:= posting_view () : view posted_model flow =
+    el (control FormTag) [ Action "/api/signup"; Post; FieldList "name" ] [
+        el (Basic ParaTag) [] [ named_input "name" (plain_look ()) (typed_signal ()) ]
+    ]
+
+:= fire_submit (node : dom_node) : () =
+    backend_switch {
+        TypeScript = \ () => $'!node.fire("submit", { target: !node })' : ()
+        Rust = \ () => $'dom_dispatch(&!node, "submit", DomEvent::default())' : ()
+    }
+
+:= posted_after (path : string) : string =
+    := t = new_table (fake_document ())
+    := g = empty { typed = "ann"; posted = "nothing" }
+    := s = start_app g (mount g 0i32 (posting_view ()) (start ())) t
+    on_form s path (\ body h => set h (posted_signal ()) body)
+    fire_submit (node_at t 1i32)
+    get (state_graph s) (posted_signal ())
+
+///> rust
+:# a_submitted_form_hands_its_fields_to_the_page_program =
+    (posted_after "/api/signup", posted_after "/api/other") |> _assert_eq ("name=ann", "nothing")

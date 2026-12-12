@@ -1,0 +1,93 @@
+///- --package .
+:# ui_suspense static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+
+:! !! resource a = option a
+
+:= waiting \* a. () : resource a = resource None
+
+:= arrived \* a. (x : a) : resource a = resource (Some x)
+
+:= row_name \* a. (name : a -> string) (o : option a) : string =
+    ?= o ?|
+    | None => "waiting"
+    | Some x => "ready-" ++# name x
+
+:= suspended \* m a.
+    (data : signal m (resource a)) (name : a -> string) (fallback : view m flow) (ready : a -> node m)
+    : view m flow
+    =
+    := hold = erase_node fallback
+    := read = \ (g : graph m) => ?= get g data ?| | resource o => [ o ]
+    := row : option a -> view m flow = \ (o : option a) => Erased (?= o ?| | None => hold | Some x => ready x)
+    each_on (ids_of data) read (row_name name) row
+
+:= suspense \* m a.
+    (data : signal m (resource a)) (name : a -> string) (fallback : view m flow) (ready : a -> node m)
+    : view m flow
+    =
+    el (Basic DivTag) [ Class "suspense" ] [ suspended data name fallback ready ]
+
+:= transition \* m a.
+    (data : signal m (resource a)) (busy : graph m -> bool) (name : a -> string) (fallback : view m flow)
+    (ready : a -> node m)
+    : view m flow
+    =
+    el_with (Basic DivTag) [ Class "suspense" ] [ ClassWhen ("busy", busy) ] [ suspended data name fallback ready ]
+
+:== article_model = { article : resource string; loading : bool; title : string }
+
+:= article_signal () : signal article_model (resource string) =
+    signal_of 0i32 (\ (x : article_model) => x::article)
+        (\ (x : article_model) (v : resource string) => { x ?| article = v })
+
+:= loading_signal () : signal article_model bool =
+    signal_of 1i32 (\ (x : article_model) => x::loading) (\ (x : article_model) (v : bool) => { x ?| loading = v })
+
+:= article_graph (a : resource string) (busy : bool) : graph article_model =
+    empty { article = a; loading = busy; title = "t" }
+
+:= body_of (s : string) : node article_model =
+    := v : view article_model flow = el (Basic ParaTag) [] [ text s ]
+    erase_node v
+
+:= article_view () : view article_model flow =
+    := hold : view article_model flow = el (Basic ParaTag) [] [ text "loading" ]
+    el (Basic DivTag) [] [ el (Basic ParaTag) [] [ text "header" ]; suspense (article_signal ()) id hold body_of ]
+
+///> rust
+:# a_waiting_resource_shows_its_fallback_and_an_arrived_one_its_content =
+    (
+        rendered_text (article_graph (waiting ()) !-) (article_view ()) |> sm'::contains "loading",
+        rendered_text (article_graph (arrived "news") !-) (article_view ()) |> sm'::contains "news"
+    )
+    |> _assert_eq (!+, !+)
+
+:= texts_made (ops : list dom_op) : list string =
+    ops |> listm'::choose \ (op : dom_op) => ?= op ?| | CreateText (_, t) => Some t | _ => None
+
+///> rust
+///> typescript
+:# an_arriving_resource_builds_only_its_own_content =
+    := m = mount (article_graph (waiting ()) !-) 0i32 (article_view ()) (start ())
+    fst (refresh (article_graph (arrived "news") !-) m) |> texts_made |> _assert_eq [ "news" ]
+
+///> rust
+:# a_transition_keeps_the_old_content_and_marks_it_busy =
+    := hold : view article_model flow = el (Basic ParaTag) [] [ text "loading" ]
+    := v = transition (article_signal ()) (\ h => get h (loading_signal ())) id hold body_of
+    (rendered_text (article_graph (arrived "old") !+) v, rendered_text (article_graph (arrived "old") !-) v)
+    |> _assert_eq
+        (
+            "<div class=\"suspense busy\"><p data-key=\"ready-old\">old</p></div>",
+            "<div class=\"suspense\"><p data-key=\"ready-old\">old</p></div>"
+        )
+
+///> rust
+:# a_resource_cannot_be_read_outside_its_boundary fails "Unification failure" =
+    sm'::length (get (article_graph (arrived "x") !-) (article_signal ())) |> ignore

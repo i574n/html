@@ -1,0 +1,84 @@
+///- --package .
+:# ui_stream static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_suspense
+
+:== boundary m = { slot : string; inner : view m flow }
+
+:= boundary_view \* m. (b : boundary m) : view m flow =
+    el (Basic DivTag) [ Class ("suspense " ++# b::slot) ] [ b::inner ]
+
+:= swap_script (slot : string) : string =
+    "<script>{const s=document.currentScript,t=s.previousElementSibling;document.querySelector('."
+    ++# slot
+    ++# "').replaceChildren(t.content);t.remove();s.remove()}</script>"
+
+:= filled_chunk \* m. (g : graph m) (b : boundary m) : string =
+    "<template>" ++# rendered_text g b::inner ++# "</template>" ++# swap_script b::slot
+
+:= streamed_page \* m. (g : graph m) (page : view m flow) (arrivals : list (boundary m * graph m)) : list string =
+    rendered_text g page :: (arrivals |> listm::map (\ ((b, after) : boundary m * graph m) => filled_chunk after b))
+
+:== news_model = { left : resource string; right : resource string }
+
+:= left_signal () : signal news_model (resource string) =
+    signal_of 0i32 (\ (x : news_model) => x::left) (\ (x : news_model) (v : resource string) => { x ?| left = v })
+
+:= right_signal () : signal news_model (resource string) =
+    signal_of 1i32 (\ (x : news_model) => x::right) (\ (x : news_model) (v : resource string) => { x ?| right = v })
+
+:= news_body (s : string) : node news_model =
+    := v : view news_model flow = el (Basic ParaTag) [] [ text s ]
+    erase_node v
+
+:= news_hold (side : string) : view news_model flow = el (Basic ParaTag) [] [ text ("wait " ++# side) ]
+
+:= left_boundary () : boundary news_model =
+    { slot = "left"; inner = suspended (left_signal ()) id (news_hold "left") news_body }
+
+:= right_boundary () : boundary news_model =
+    { slot = "right"; inner = suspended (right_signal ()) id (news_hold "right") news_body }
+
+:= news_page () : view news_model flow =
+    el (Basic DivTag) [] [
+        el (Basic ParaTag) [] [ text "top" ]
+        boundary_view (left_boundary ())
+        boundary_view (right_boundary ())
+    ]
+
+:= news_graph (left : resource string) (right : resource string) : graph news_model =
+    empty { left = left; right = right }
+
+:= news_stream () : list string =
+    streamed_page (news_graph (waiting ()) (waiting ())) (news_page ()) [
+        right_boundary (), news_graph (waiting ()) (arrived "second")
+        left_boundary (), news_graph (arrived "first") (arrived "second")
+    ]
+
+:= filled_in (shell : string) (b : boundary news_model) (after : graph news_model) : string =
+    := before = rendered_text (news_graph (waiting ()) (waiting ())) b::inner
+    sm'::replace before (rendered_text after b::inner) shell
+
+///> rust
+:# after_the_last_chunk_the_page_equals_a_full_render =
+    := whole = news_graph (arrived "first") (arrived "second")
+    := shell = rendered_text (news_graph (waiting ()) (waiting ())) (news_page ())
+    := done = filled_in (filled_in shell (right_boundary ()) whole) (left_boundary ()) whole
+    done |> _assert_eq (rendered_text whole (news_page ()))
+
+///> rust
+:# the_shell_comes_first_with_its_fallbacks_and_the_chunks_follow_in_arrival_order =
+    := chunks = news_stream ()
+    ?= chunks ?|
+    | shell :: first :: second :: [] =>
+        [
+            sm'::contains "wait" shell; sm'::contains "top" shell; sm'::contains "second" first
+            sm'::contains "querySelector('.right')" first; sm'::contains "first" second
+            sm'::contains "querySelector('.left')" second
+        ]
+    | _ => []
+    |> _assert_eq [ !+; !+; !+; !+; !+; !+ ]

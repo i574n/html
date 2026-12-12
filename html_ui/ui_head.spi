@@ -24,7 +24,9 @@
     ?= es ?|
     | e :: rest =>
         := k = head_key e
-        ? listm::fold (\ acc (s : string) => acc || (s = k)) !- seen ?> keys_in_order rest seen |: keys_in_order rest (listm::append seen [ k ])
+        ? listm::fold (\ acc (s : string) => acc || (s = k)) !- seen
+        ?> keys_in_order rest seen
+        |: keys_in_order rest (listm::append seen [ k ])
     | [] => seen
 
 :~ innermost (key : string) (layers : list (list head_entry)) (found : option head_entry) : option head_entry =
@@ -41,6 +43,16 @@
     |> listm::map (\ (k : string) => innermost k outer_to_inner None)
     |> listm::fold (\ acc found => ?= found ?| Some e => listm::append acc [ e ] | None => acc) []
 
+:= title_of (e : head_entry) : option string =
+    ?= e ?|
+    | Title t => Some t
+    | _ => None
+
+:= meta_of (e : head_entry) : option (string * string) =
+    ?= e ?|
+    | Meta (name, content) => Some (name, content)
+    | _ => None
+
 := escaped (s : string) : string = markup::markup_text (markup::escape s)
 
 := entry_html (e : head_entry) : string =
@@ -54,10 +66,10 @@
 ///> rust
 ///> typescript
 :# the_innermost_view_wins_per_key_and_first_appearance_keeps_the_order =
-    := page = [ Title "Fleet"; Meta ("description", "all nodes"); Link ("icon", "/fav.svg") ]
-    := panel = [ Meta ("description", "one node"); Title "Fleet - moon" ]
+    := page = [ Title "Status"; Meta ("description", "all items"); Link ("icon", "/fav.svg") ]
+    := panel = [ Meta ("description", "one item"); Title "Status - node-a" ]
     merged [ page; panel ]
-    |> _assert_eq [ Title "Fleet - moon"; Meta ("description", "one node"); Link ("icon", "/fav.svg") ]
+    |> _assert_eq [ Title "Status - node-a"; Meta ("description", "one item"); Link ("icon", "/fav.svg") ]
 
 ///> rust
 ///> typescript

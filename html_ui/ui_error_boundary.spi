@@ -1,0 +1,155 @@
+///- --package .
+:# ui_error_boundary static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+
+:= boundary_key \* e. (name : e -> string) (failure : option e) : string =
+    ?= failure ?|
+    | None => "ok"
+    | Some err => "error-" ++# name err
+
+:= chosen \* m e. (child : node m) (fallback : e -> node m) (failure : option e) : node m =
+    ?= failure ?|
+    | None => child
+    | Some err => fallback err
+
+:= error_boundary \* m e.
+    (failure : signal m (option e)) (name : e -> string) (child : view m flow) (fallback : e -> node m)
+    : view m flow
+    =
+    := child_node = erase_node child
+    := row : option e -> view m flow = \ (o : option e) => Erased (chosen child_node fallback o)
+    el (Basic DivTag) [ Class "boundary" ] [
+        each_on (ids_of failure) (\ g => [ get g failure ]) (boundary_key name) row
+    ]
+
+:= raise_in \* m e. (failure : signal m (option e)) (err : e) (g : graph m) : graph m = set g failure (Some err)
+
+:= clear_in \* m e. (failure : signal m (option e)) (g : graph m) : graph m = set g failure None
+
+:| load_error =
+    | Offline
+    | Denied : i32
+
+:== page_model = { failure : option load_error; title : string }
+
+:= failure_signal () : signal page_model (option load_error) =
+    signal_of 0i32 (\(x : page_model) => x::failure) (\(x : page_model) (v : option load_error) => { x ?| failure = v })
+
+:= error_name (e : load_error) : string =
+    ?= e ?|
+    | Offline => "offline"
+    | Denied _ => "denied"
+
+:= error_text (e : load_error) : string =
+    ?= e ?|
+    | Offline => "You are offline."
+    | Denied n => "Refused: " ++# sm'::obj_to_string n
+
+:= fallback_node (e : load_error) : node page_model =
+    := v : view page_model flow = el (Basic ParaTag) [] [ text (error_text e) ]
+    erase_node v
+
+:= page_view () : view page_model flow =
+    := content : view page_model flow = el (Basic ParaTag) [] [ text "content" ]
+    el (Basic DivTag) [] [
+        el (Basic ParaTag) [] [ text "header" ]
+        error_boundary (failure_signal ()) error_name content fallback_node
+        el (Basic ParaTag) [] [ text "footer" ]
+    ]
+
+:= page_graph (failure : option load_error) : graph page_model = empty { failure = failure; title = "t" }
+
+:= shows (failure : option load_error) : list bool =
+    := html = rendered_text (page_graph failure) (page_view ())
+    [ "header"; "content"; "You are offline."; "Refused: 403"; "footer" ] |> listm::map \ w => sm'::contains w html
+
+///> rust
+///> typescript
+:# a_healthy_boundary_renders_its_child_and_a_failed_one_renders_the_typed_error =
+    (shows None, shows (Some Offline), shows (Some (Denied 403i32)))
+    |> _assert_eq (
+        [ !+; !+; !-; !-; !+ ],
+        [ !+; !-; !+; !-; !+ ],
+        [ !+; !-; !-; !+; !+ ]
+    )
+
+:= is_text_write (op : dom_op) : bool =
+    ?= op ?|
+    | SetText _ => !+
+    | _ => !-
+
+:= is_removal (op : dom_op) : bool =
+    ?= op ?|
+    | Remove _ => !+
+    | _ => !-
+
+:= makes_text (want : string) (op : dom_op) : bool =
+    ?= op ?|
+    | CreateText (_, t) => t = want
+    | _ => !-
+
+:= has_op (is : dom_op -> bool) (ops : list dom_op) : bool =
+    (!-, ops) ||> listm::fold \ found (op : dom_op) => found || is op
+
+:= swap_ops (before : option load_error) (after : graph page_model -> graph page_model) : list dom_op * list dom_op =
+    := g = page_graph before
+    := m = mount g 0i32 (page_view ()) (start ())
+    := ops, m2 = refresh (after g) m
+    := again, _ = refresh (after g) m2
+    ops, again
+
+:= parent_of (op : dom_op) : option i32 =
+    ?= op ?|
+    | Append (parent, _) => Some parent
+    | InsertBefore (parent, _, _) => Some parent
+    | _ => None
+
+:= raise_offline (g : graph page_model) : graph page_model = raise_in (failure_signal ()) Offline g
+
+:= clear_failure (g : graph page_model) : graph page_model = clear_in (failure_signal ()) g
+
+///> rust
+///> typescript
+:# raising_swaps_only_the_boundary_and_a_repeat_changes_nothing =
+    := ops, again = swap_ops None raise_offline
+    (has_op is_removal ops, has_op is_text_write ops, listm::length again)
+    |> _assert_eq (!+, !-, 0i32)
+
+:= added_to (ops : list dom_op) : list i32 = ops |> listm'::choose parent_of
+
+///> rust
+///> typescript
+:# the_fallback_goes_inside_the_boundary_element_not_after_the_footer =
+    := g = page_graph None
+    := m = mount g 0i32 (page_view ()) (start ())
+    := class_owner = \ (acc : i32) (op : dom_op) => ?= op ?| | SetAttr (id, "class", "boundary") => id | _ => acc
+    := boundary = ops_of m |> listm::fold class_owner 0i32
+    := ops, _ = refresh (raise_offline g) m
+    := inside = added_to ops |> listm::fold (\ acc parent => acc && parent >= boundary) !+
+    := first = ?= added_to ops ?| | parent :: _ => Some parent | [] => None
+    (boundary > 0i32, first, inside) |> _assert_eq (!+, Some boundary, !+)
+
+///> rust
+///> typescript
+:# clearing_the_error_mounts_the_child_again =
+    := ops, again = swap_ops (Some Offline) clear_failure
+    (has_op is_removal ops, has_op (makes_text "content") ops, listm::length again)
+    |> _assert_eq (!+, !+, 0i32)
+
+///> rust
+:# an_error_of_another_type_cannot_be_raised_in_the_boundary fails "Unification failure" =
+    page_graph None |> raise_in (failure_signal ()) "a text is not a load_error" |> ignore
+
+///> rust
+:# a_fallback_that_forgets_an_error_kind_does_not_compile fails "Pattern miss" =
+    := content : view page_model flow = el (Basic ParaTag) [] [ text "content" ]
+    := forgetful : load_error -> node page_model = \ e =>
+        := v : view page_model flow = el (Basic ParaTag) [] [ text (?= e ?| | Offline => "offline") ]
+        erase_node v
+    rendered_text (page_graph (Some Offline)) (error_boundary (failure_signal ()) error_name content forgetful)
+    |> ignore

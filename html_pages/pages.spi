@@ -108,7 +108,7 @@
 
 ///> rust
 :# the_head_matches_dir_tree_html =
-    head_html () |> markup_text |> sm'.ends_with "  }\n}\n  </style>\n</head>\n<body>\n  <div>" |> _assert_eq !+
+    head_html () |> markup_text |> sm'::ends_with "  }\n}\n  </style>\n</head>\n<body>\n  <div>" |> _assert_eq !+
 
 ///> rust
 :# close_wraps_the_readme_before_the_body_end =
@@ -128,7 +128,7 @@
     |> _assert_eq (markup_text (head_html ()) ++# file_page_fixture ())
 
 :~ ^ code_sum (s : string) (i : i32) (acc : i64) : i64 =
-    ? i >= sm::length s ?> acc |: code_sum s (i + 1i32) (acc + conv (sm'.char_code (sm::index s i)))
+    ? i >= sm::length s ?> acc |: code_sum s (i + 1i32) (acc + conv (sm'::char_code (sm::index s i)))
 
 ///> rust
 :# the_page_style_keeps_its_exact_bytes =

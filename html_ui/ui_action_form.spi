@@ -3,8 +3,11 @@
     :< testing
 
 :< sm'_operators
+:< ui_signals
+:< ui_view
 :< ui_server_fn
 :< ui_action
+:< url_query
 
 :! field r a = { name : string; get : r -> a; parse : string -> option a; show : a -> string }
 
@@ -50,13 +53,11 @@
 
 := field_names \* r. ((form fm) : form r) : list string = fm::names
 
-:= escape_text (s : string) : string =
-    s |> sm'::replace "%" "%25" |> sm'::replace "&" "%26" |> sm'::replace "=" "%3D" |> sm'::replace "+" "%2B"
-    |> sm'::replace " " "+"
+:= escape_text (s : string) : string = sm'::percent_encode s |> sm'::replace "%20" "+"
 
 := unescape_text (s : string) : string =
-    s |> sm'::replace "+" " " |> sm'::replace "%2B" "+" |> sm'::replace "%3D" "=" |> sm'::replace "%26" "&"
-    |> sm'::replace "%25" "%"
+    := ~raw = s
+    url_query::url_decoded raw
 
 := encode_pairs (pairs : list (string * string)) : string =
     pairs
@@ -96,6 +97,12 @@
         ("data-fields", sm'::concat_list "," (field_names fm))
     ]
 
+:= post_form \* m r o. (f : server_fn r o) (fm : form r) (items : list (view m flow)) : view m flow =
+    el (control FormTag) [ Action (path_of f); Post; FieldList (sm'::concat_list "," (field_names fm)) ] items
+
+:= field_input \* m r a. (f : field r a) (look : field_look) (s : signal m string) : view m phrasing =
+    named_input (name_of f) look s
+
 := server_dispatch \* r o.
     (f : server_fn r o) (a : action r o string) (input : r) (k : action r o string -> ()) : action r o string =
     := running = dispatch a input
@@ -127,6 +134,12 @@
 
 ///> rust
 ///> typescript
+:# a_body_encoded_by_the_browser_reads_back_as_the_typed_text =
+    := ~body = "name=ann%40x.com%2C+caf%C3%A9%21&age=30"
+    (?= form_read (signup_form ()) body ?| Some s => s::name | None => "none") |> _assert_eq "ann@x.com, café!"
+
+///> rust
+///> typescript
 :# a_body_missing_a_field_or_with_a_bad_number_decodes_to_nothing =
     := names = \ (r : option signup) => ?= r ?| Some _ => "some" | None => "none"
     (names (form_read (signup_form ()) "name=ann"), names (form_read (signup_form ()) "name=ann&age=x"))
@@ -152,4 +165,47 @@
         fake_reply (?= value done ?| Some text => text | None => "no value")
     := running = server_dispatch (signup_fn ()) idle { name = "ann"; age = 30i32 } k
     (pending running, reply_now (), last_request ())
-    |> _assert_eq (true, "welcome ann 30", ("/api/signup", "name=ann&age=30"))
+    |> _assert_eq (!+, "welcome ann 30", ("/api/signup", "name=ann&age=30"))
+
+:== signup_page = { typed_name : string; typed_age : string }
+
+:= typed_name () : signal signup_page string =
+    signal_of 0i32 (\ (x : signup_page) => x::typed_name)
+        (\ (x : signup_page) (v : string) => { x ?| typed_name = v })
+
+:= typed_age () : signal signup_page string =
+    signal_of 1i32 (\ (x : signup_page) => x::typed_age)
+        (\ (x : signup_page) (v : string) => { x ?| typed_age = v })
+
+:= signup_view () : view signup_page flow =
+    := name = text_field "name" (\ (s : signup) => s::name)
+    := age = int_field "age" (\ (s : signup) => s::age)
+    post_form (signup_fn ()) (signup_form ()) [
+        el (Basic ParaTag) [] [ field_input name (plain_look ()) (typed_name ()) ]
+        el (Basic ParaTag) [] [ field_input age (plain_look ()) (typed_age ()) ]
+        el (Basic ParaTag) [] [ el (Extra ButtonTag) [] [ text "join" ] ]
+    ]
+
+///> rust
+:# a_signup_form_posts_without_the_page_program =
+    := g : graph signup_page = empty { typed_name = "ann"; typed_age = "30" }
+    rendered_text g (signup_view ())
+    |> _assert_eq
+        (
+            "<form action=\"/api/signup\" method=\"post\" data-fields=\"name,age\">"
+            ++# "<p><input name=\"name\" value=\"ann\"></p><p><input name=\"age\" value=\"30\"></p>"
+            ++# "<p><button>join</button></p></form>"
+        )
+
+///> rust
+:# a_form_that_misses_a_field_of_its_record_does_not_compile fails "Unification failure" =
+    := name = text_field "name" (\ (s : signup) => s::name)
+    := fm : form signup = form2 name name (\ (a : string) (_ : string) => { name = a })
+    field_names fm |> ignore
+
+///> rust
+:# a_form_with_a_field_its_record_lacks_does_not_compile fails "Unification failure" =
+    := name = text_field "name" (\ (s : signup) => s::name)
+    := age = int_field "age" (\ (s : signup) => s::age)
+    := fm : form signup = form2 name age (\ (a : string) (b : i32) => { name = a; age = b; note = "x" })
+    field_names fm |> ignore

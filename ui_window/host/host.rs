@@ -18,12 +18,17 @@ pub fn window_run(title: &str, dir: &str, seconds: i32, width: f64, height: f64)
     let min_h = window_env("UI_WINDOW_MIN_HEIGHT").parse::<f64>().unwrap_or(0.0);
     if min_w > 0.0 && min_h > 0.0 { wb = wb.with_min_inner_size(tao::dpi::LogicalSize::new(min_w, min_h)) }
     let saved = window_state_read(&state);
+    let screens: Vec<(i32, i32, i32, i32)> = event_loop.available_monitors().map(|m| {
+        let (p, s) = (m.position(), m.size());
+        (p.x, p.y, p.x + s.width as i32, p.y + s.height as i32)
+    }).collect();
+    let visible = saved.is_some_and(|(x, y, w, _)| screens.is_empty() || title_bar_visible((x, y), w as i32, &screens));
     if let Some((_, _, w, h)) = saved { wb = wb.with_inner_size(tao::dpi::PhysicalSize::new(w, h)) }
     let window = wb.build(&event_loop).expect("window");
     let place = move |w: &tao::window::Window| {
-        if let Some((x, y, _, _)) = saved { w.set_outer_position(tao::dpi::PhysicalPosition::new(x, y)) }
+        if let (true, Some((x, y, _, _))) = (visible, saved) { w.set_outer_position(tao::dpi::PhysicalPosition::new(x, y)) }
     };
-    let mut placed = saved.is_none();
+    let mut placed = !visible;
     let root = std::path::PathBuf::from(dir);
     let builder = wry::WebViewBuilder::new()
         .with_custom_protocol("app".into(), move |_id, request| window_serve(&root, request.uri().path()))
@@ -56,6 +61,12 @@ pub fn window_run(title: &str, dir: &str, seconds: i32, width: f64, height: f64)
             _ => {}
         }
     })
+}
+fn title_bar_visible(place: (i32, i32), width: i32, screens: &[(i32, i32, i32, i32)]) -> bool {
+    let (x, y) = place;
+    let middle = y + 15;
+    screens.iter().any(|(left, top, right, bottom)|
+        (x + width).min(*right) - x.max(*left) >= 80 && *top <= middle && middle < *bottom)
 }
 fn window_env(k: &str) -> String { std::env::var(k).unwrap_or_default() }
 fn window_state_read(path: &str) -> Option<(i32, i32, u32, u32)> {

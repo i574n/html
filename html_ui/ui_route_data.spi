@@ -1,0 +1,100 @@
+///- --package .
+:# ui_route_data static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_suspense
+:< ui_routes
+
+:! source m i d = { asked : signal m i; slot : signal m (resource d); fetch : i -> (d -> ()) -> () }
+
+:! layer_page m = { page : node m; load : ((graph m -> graph m) -> ()) -> () }
+
+:= plain_page \* m. (page : node m) : layer_page m = layer_page { page = page; load = \ _ => () }
+
+:= settled_for \* m i d. ((source s) : source m i d) (input : i) (got : d) (h : graph m) : graph m =
+    ? get h s::asked = input ?> set h s::slot (arrived got) |: h
+
+:= asked_for \* m i d. ((source s) : source m i d) (input : i) (h : graph m) : graph m =
+    set (set h s::asked input) s::slot (waiting ())
+
+:= loaded_page \* m i d.
+    (s : source m i d) (input : i) (name : d -> string) (hold : view m flow) (page : d -> node m) : layer_page m =
+    := (source body) = s
+    layer_page {
+        page = erase_node (suspended body::slot name hold page)
+        load = \ (push : (graph m -> graph m) -> ()) =>
+            push (asked_for s input)
+            body::fetch input \ (got : d) => push (settled_for s input got)
+    }
+
+:= page_of_layer \* m. ((layer_page p) : layer_page m) : node m = p::page
+
+:= load_layer \* m. (push : (graph m -> graph m) -> ()) ((layer_page p) : layer_page m) : () = p::load push
+
+:= enter_route \* m l. (push : (graph m -> graph m) -> ()) (pages : l -> layer_page m) (ops : list (mount_op l)) : () =
+    ops |> listm::iter \ (op : mount_op l) => ?= op ?| | Mount x => load_layer push (pages x) | Unmount _ => ()
+
+:== news_site = { asked : i32; article : resource string }
+
+:= asked_signal () : signal news_site i32 =
+    signal_of 0i32 (\ (x : news_site) => x::asked) (\ (x : news_site) (v : i32) => { x ?| asked = v })
+
+:= article_signal () : signal news_site (resource string) =
+    signal_of 1i32 (\ (x : news_site) => x::article)
+        (\ (x : news_site) (v : resource string) => { x ?| article = v })
+
+:| news_layer =
+    | NewsFront
+    | NewsArticle : i32
+
+:= article_body (title : string) : node news_site =
+    := v : view news_site flow = el (Basic ParaTag) [] [ text title ]
+    erase_node v
+
+:= hold_view () : view news_site flow = el (Basic ParaTag) [] [ text "loading" ]
+
+:= news_pages (fetch : i32 -> (string -> ()) -> ()) (l : news_layer) : layer_page news_site =
+    ?= l ?|
+    | NewsFront => plain_page (article_body "front")
+    | NewsArticle n =>
+        := s = source { asked = asked_signal (); slot = article_signal (); fetch = fetch }
+        loaded_page s n id (hold_view ()) article_body
+
+:= shown_layer (g : graph news_site) (pages : news_layer -> layer_page news_site) (l : news_layer) : string =
+    := v : view news_site flow = Erased (page_of_layer (pages l))
+    rendered_text g v
+
+:= answer (asks : list (string -> ())) : () =
+    ?= asks ?|
+    | second :: first :: _ =>
+        second "two"
+        first "one"
+    | only :: _ => only "one"
+    | [] => ()
+
+:= news_visit (leaves_early : bool) : string * string =
+    := asks = mut { open_now = ([] : list (string -> ())) }
+    := fetch = \ (_ : i32) (k : string -> ()) => asks <- { open_now = k :: asks::open_now }
+    := state = mut { graph = empty { asked = 0i32; article = waiting () } }
+    := push = \ (f : graph news_site -> graph news_site) => state <- { graph = f state::graph }
+    := pages = news_pages fetch
+    enter_route push pages [ Mount (NewsArticle 1i32) ]
+    := before = shown_layer state::graph pages (NewsArticle 1i32)
+    ? leaves_early ?> enter_route push pages [ Unmount (NewsArticle 1i32); Mount (NewsArticle 2i32) ] |: ()
+    answer asks::open_now
+    before, shown_layer state::graph pages (NewsArticle 1i32)
+
+///> rust
+:# a_route_shows_its_pending_view_until_its_data_arrives =
+    news_visit !- |> _assert_eq ("<p data-key=\"waiting\">loading</p>", "<p data-key=\"ready-one\">one</p>")
+
+///> rust
+:# a_late_answer_for_the_previous_route_is_ignored =
+    snd (news_visit !+) |> _assert_eq "<p data-key=\"ready-two\">two</p>"
+
+///> rust
+:# a_page_that_needs_data_cannot_be_shown_without_its_loader fails "Unification failure" =
+    plain_page article_body |> ignore

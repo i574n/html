@@ -5,6 +5,7 @@
 :< sm'_operators
 :< ui_signals
 :< ui_view
+:< ui_dom
 :< url_query
 
 :! route_codec r = { print : r -> list string; parse : list string -> option r }
@@ -52,17 +53,33 @@
 := transition_of \* r l. (layers_of : r -> list l) (from : r) (to : r) : list (mount_op l) =
     ?= split_common (layers_of from) (layers_of to) ?|
     | gone, fresh =>
-        listm::append (listm::rev gone |> listm::map (\ (x : l) => Unmount x)) (fresh |> listm::map (\ (x : l) => Mount x))
+        listm::append
+            (listm::rev gone |> listm::map (\ (x : l) => Unmount x))
+            (fresh |> listm::map (\ (x : l) => Mount x))
 
 := outlet \* c l. (layout : l) (child_layer : c -> l) (child : c) : list l = [ layout; child_layer child ]
 
-:| probe_route =
+:~ ^ layer_at \* l. (depth : i32) (layers : list l) : list l =
+    ?= layers ?|
+    | x :: rest => ? depth = 0i32 ?> [ x ] |: layer_at (depth - 1i32) rest
+    | [] => []
+
+:= route_slot \* m r l.
+    (route : signal m r) (layers_of : r -> list l) (name : l -> string) (depth : i32) (page : l -> node m)
+    : view m flow
+    =
+    := row : l -> view m flow = \ (x : l) => Erased (page x)
+    el (Basic DivTag) [ Class "outlet" ] [
+        each_on (ids_of route) (\ g => layer_at depth (layers_of (get g route))) name row
+    ]
+
+:| trial_route =
     | Home
     | Article : i32
     | Tag : string
     | Search : string * i32
 
-:~ print_probe (r : probe_route) : list string =
+:~ print_probe (r : trial_route) : list string =
     ?= r ?|
     | Home => []
     | Article n => [ "article"; sm'::obj_to_string n ]
@@ -71,32 +88,32 @@
 
 :~ number_of (s : string) : option i32 = (convert::try_convert s : option i32)
 
-:~ article_of (n : string) : option probe_route =
+:~ article_of (n : string) : option trial_route =
     ?= number_of n ?|
     | Some k => Some (Article k)
     | None => None
 
-:~ search_of (q : string) (p : string) : option probe_route =
+:~ search_of (q : string) (p : string) : option trial_route =
     ?= number_of p ?|
     | Some page => Some (Search (q, page))
     | None => None
 
-:~ parse_article (rest : list string) : option probe_route =
+:~ parse_article (rest : list string) : option trial_route =
     ?= rest ?|
     | n :: [] => article_of n
     | _ => None
 
-:~ parse_tag (rest : list string) : option probe_route =
+:~ parse_tag (rest : list string) : option trial_route =
     ?= rest ?|
     | t :: [] => Some (Tag t)
     | _ => None
 
-:~ parse_search (rest : list string) : option probe_route =
+:~ parse_search (rest : list string) : option trial_route =
     ?= rest ?|
     | q :: p :: [] => search_of q p
     | _ => None
 
-:~ parse_probe (segments : list string) : option probe_route =
+:~ parse_probe (segments : list string) : option trial_route =
     ?= segments ?|
     | [] => Some Home
     | head :: rest =>
@@ -108,35 +125,35 @@
         ?> parse_search rest
         |: None
 
-:= probe_codec () : route_codec probe_route = route_codec { print = print_probe; parse = parse_probe }
+:= trial_codec () : route_codec trial_route = route_codec { print = print_probe; parse = parse_probe }
 
-:~ probe_routes () : list probe_route =
+:~ trial_routes () : list trial_route =
     [ Home; Article 42i32; Tag "a b/c%"; Tag ""; Tag "100%"; Tag "café"; Search ("x?y=1#z", 2i32) ]
 
-:~ survives (r : probe_route) : bool = route_of (probe_codec ()) (href_of (probe_codec ()) r) = Some r
+:~ survives (r : trial_route) : bool = route_of (trial_codec ()) (href_of (trial_codec ()) r) = Some r
 
 ///> rust
 :# every_probe_route_survives_print_then_parse =
-    listm::map survives (probe_routes ()) |> _assert_eq [ !+; !+; !+; !+; !+; !+; !+ ]
+    listm::map survives (trial_routes ()) |> _assert_eq [ !+; !+; !+; !+; !+; !+; !+ ]
 
 ///> typescript
 :# every_probe_route_survives_print_then_parse_on_typescript =
-    listm::map survives (probe_routes ()) |> _assert_eq [ !+; !+; !+; !+; !+; !+; !+ ]
+    listm::map survives (trial_routes ()) |> _assert_eq [ !+; !+; !+; !+; !+; !+; !+ ]
 
 ///> rust
 :# hrefs_escape_reserved_characters_and_keep_the_rest =
-    (href_of (probe_codec ()) (Tag "a b/c%"), href_of (probe_codec ()) Home, href_of (probe_codec ()) (Search ("x?y",
-        3i32)), href_of (probe_codec ()) (Tag "café"))
+    (href_of (trial_codec ()) (Tag "a b/c%"), href_of (trial_codec ()) Home, href_of (trial_codec ()) (Search ("x?y",
+        3i32)), href_of (trial_codec ()) (Tag "café"))
     |> _assert_eq ("/tag/a%20b%2Fc%25", "/", "/search/x%3Fy/3", "/tag/caf%C3%A9")
 
 ///> rust
 :# unknown_and_malformed_paths_parse_to_none =
-    (route_of (probe_codec ()) "/nope", route_of (probe_codec ()) "/article/x", route_of (probe_codec ()) "/tag/a/b")
+    (route_of (trial_codec ()) "/nope", route_of (trial_codec ()) "/article/x", route_of (trial_codec ()) "/tag/a/b")
     |> _assert_eq (None, None, None)
 
 ///> rust
 :# a_typed_link_renders_its_route_as_the_href =
-    rendered_text (probe_graph ()) (el (Basic ParaTag) [] [ link_to (probe_codec ()) (Article 7i32) [ text "seven" ] ])
+    rendered_text (trial_graph ()) (el (Basic ParaTag) [] [ link_to (trial_codec ()) (Article 7i32) [ text "seven" ] ])
     |> _assert_eq "<p><a href=\"/article/7\">seven</a></p>"
 
 :| dice_child =
@@ -176,9 +193,71 @@
 ///> rust
 ///> typescript
 :# entering_and_leaving_a_nested_route_mounts_and_unmounts_layout_and_outlet_in_order =
-    (app_transition Front (Dice Overview), app_transition (Dice (Roll 2i32)) Prefs, app_transition (Dice Overview) (Dice Overview))
+    (
+        app_transition Front (Dice Overview),
+        app_transition (Dice (Roll 2i32)) Prefs,
+        app_transition (Dice Overview) (Dice Overview)
+    )
     |> _assert_eq (
         [ Unmount FrontPage; Mount DiceLayout; Mount OverviewPage ],
         [ Unmount (RollPage 2i32); Unmount DiceLayout; Mount PrefsPage ],
         []
     )
+
+///> rust
+:# a_route_with_a_parameter_of_the_wrong_type_cannot_be_linked fails "Unification failure" =
+    link_to (trial_codec ()) (Article "seven") [ text "seven" ] |> ignore
+
+:== site = { route : app_route }
+
+:= route_signal () : signal site app_route =
+    signal_of 0i32 (\ (x : site) => x::route) (\ (x : site) (v : app_route) => { x ?| route = v })
+
+:= layer_title (l : app_layer) : string =
+    ?= l ?|
+    | FrontPage => "front"
+    | PrefsPage => "prefs"
+    | DiceLayout => "dice"
+    | OverviewPage => "overview"
+    | RollPage n => "roll " ++# sm'::obj_to_string n
+
+:= titled_page (l : app_layer) : node site =
+    := v : view site flow = el (Basic ParaTag) [] [ text (layer_title l) ]
+    erase_node v
+
+:= dice_layout () : node site =
+    := v : view site flow =
+        el (Basic DivTag) [ Class "layout" ] [
+            el (Basic ParaTag) [] [ text "dice" ]
+            route_slot (route_signal ()) app_layers layer_title 1i32 titled_page
+        ]
+    erase_node v
+
+:= site_page (l : app_layer) : node site =
+    ?= l ?|
+    | DiceLayout => dice_layout ()
+    | _ => titled_page l
+
+:= site_view () : view site flow = route_slot (route_signal ()) app_layers layer_title 0i32 site_page
+
+:= site_at (r : app_route) : graph site = empty { route = r }
+
+:= texts_made (ops : list dom_op) : list string =
+    ops |> listm'::choose \ (op : dom_op) => ?= op ?| | CreateText (_, t) => Some t | _ => None
+
+:= switched (from : app_route) (to : app_route) : list string =
+    := m = mount (site_at from) 0i32 (site_view ()) (start ())
+    fst (refresh (site_at to) m) |> texts_made
+
+///> rust
+///> typescript
+:# a_nested_route_renders_its_layout_and_its_child =
+    := html = \ r => rendered_text (site_at r) (site_view ())
+    (sm'::contains "dice" (html (Dice (Roll 3i32))), sm'::contains "roll 3" (html (Dice (Roll 3i32))), html Prefs)
+    |> _assert_eq (!+, !+, "<div class=\"outlet\"><p data-key=\"prefs\">prefs</p></div>")
+
+///> rust
+///> typescript
+:# switching_the_child_route_builds_only_the_child =
+    (switched (Dice Overview) (Dice (Roll 3i32)), switched (Dice (Roll 3i32)) Prefs, switched Prefs (Dice Overview))
+    |> _assert_eq ([ "roll 3" ], [ "prefs" ], [ "dice"; "overview" ])

@@ -32,7 +32,7 @@
     | [] => 0i64
 
 :~ char_order (a : string) (b : string) (i : i32) : i32 =
-    ? sm'.char_code (sm::index a i) < sm'.char_code (sm::index b i) ?> -1i32 |: 1i32
+    ? sm'::char_code (sm::index a i) < sm'::char_code (sm::index b i) ?> -1i32 |: 1i32
 
 :~ length_order (a : string) (b : string) (i : i32) : i32 =
     ? i = sm::length a && i = sm::length b
@@ -156,7 +156,7 @@
 
 ///> rust
 :# size_labels_switch_units_past_each_power =
-    listm.map bytes_label [ 1024i64; 1025i64; 1048576i64; 1048577i64; 0i64 ]
+    listm::map bytes_label [ 1024i64; 1025i64; 1048576i64; 1048577i64; 0i64 ]
     |> _assert_eq [ "1024.00 B"; "1.00 KB"; "1024.00 KB"; "1.00 MB"; "0.00 B" ]
 
 ///> rust
@@ -165,7 +165,7 @@
 
 ///> rust
 :# folders_come_first_then_names_in_ordinal_order =
-    sort_nodes (order_fixture ()) |> listm.map node_name
+    sort_nodes (order_fixture ()) |> listm::map node_name
     |> _assert_eq [ "m"; "B"; "a.txt"; "b.txt" ]
 
 ///> rust

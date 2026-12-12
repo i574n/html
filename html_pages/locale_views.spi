@@ -1,27 +1,61 @@
-:< sm'_operators
-
+///- --package .
 :# locale_views static =
     :< testing
+
+:< sm'_operators
 
 :== occurrence = { line : i32; col : i32; stop : i32; name : string; key : string }
 
 :== alias = { key : string; shown : string }
 
-:~ column (parts : array string) (at : i32) : string = ? at < (am'::length parts : i32) ?> am'::index at parts |: ""
+:~ binding_header () : string =
+    "binding_id\tkind\tname\tpath\tline\tcol\tnear_to\trole\texposure\tstable_key\tstable_hash"
 
 :~ whole (text : string) : option i32 = text |> sm'::trim |> convert::try_convert
 
-:~ number (text : string) : i32 = whole text |> optionm'::default_value 0i32
+:~ refused (n : i32) (why : string) : result (option occurrence) string =
+    Error ("binding table line " ++# sm'::show n ++# ": " ++# why)
 
-:~ occurrence_of_row (row : string) : list occurrence =
+:~ occurrence_of_row (n : i32) (row : string) : result (option occurrence) string =
     := parts = sm'::split "\t" row |> array
-    := key = column parts 9i32
-    ? key = "" || column parts 0i32 = "binding_id"
-    ?> []
-    |: [ { line = number (column parts 4i32); col = number (column parts 5i32); stop = number (column parts 6i32); name = column parts 2i32; key = key } ]
+    := count = (am'::length parts : i32)
+    ? count <> 11i32
+    ?> refused n ("expected 11 columns, got " ++# sm'::show count)
+    |:
+        ?= whole (am'::index 4i32 parts), whole (am'::index 5i32 parts), whole (am'::index 6i32 parts) ?|
+        | Some line, Some col, Some stop =>
+            := key = am'::index 9i32 parts
+            ? key = ""
+            ?> Ok None
+            |: Ok (Some { line = line; col = col; stop = stop; name = am'::index 2i32 parts; key = key })
+        | _ => refused n "line, col and near_to must be whole numbers"
 
-:~ occurrences_of (tsv : string) : list occurrence =
-    sm'::split_list "\n" tsv |> listm::fold (\ acc row => listm::append acc (occurrence_of_row row)) []
+:~ ^ occurrences_of_rows (n : i32) (rows : list string) (acc : list occurrence) : result (list occurrence) string =
+    ?= rows ?|
+    | [] => Ok (listm::rev acc)
+    | row :: rest =>
+        ? row = ""
+        ?> occurrences_of_rows (n + 1i32) rest acc
+        |:
+            ?= occurrence_of_row n row ?|
+            | Ok (Some o) => occurrences_of_rows (n + 1i32) rest (o :: acc)
+            | Ok None => occurrences_of_rows (n + 1i32) rest acc
+            | Error why => Error why
+
+:~ binding_version () : string = "binding_row v1"
+
+:~ foreign (line : string) : result (list occurrence) string = Error ("not a binding table, its header is: " ++# line)
+
+:= occurrences_of_table (text : string) : result (list occurrence) string =
+    ?= sm'::split_list "\n" (sm'::replace "\r\n" "\n" text) ?|
+    | first :: header :: rows ?& first = binding_version () && header = binding_header () =>
+        occurrences_of_rows 3i32 rows []
+    | first :: header :: _ ?& first = binding_version () => foreign header
+    | header :: rows ?& header = binding_header () => occurrences_of_rows 2i32 rows []
+    | first :: _ ?& sm'::starts_with "binding_row " first && first <> binding_version () =>
+        Error ("this binding table version is not supported: " ++# first)
+    | header :: _ => foreign header
+    | [] => Error "not a binding table, it is empty"
 
 :~ alias_of (j : json_tree::json) : list alias =
     := key = json_tree::field_string "key" j
@@ -63,14 +97,17 @@
 :~ line_view (aliases : list alias) (occs : list occurrence) (n : i32) (text : string) : string =
     on_line n occs |> listm::fold (apply_one aliases) text
 
-:~ ^ lines_view (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string) : list string =
+:~ ^ lines_view
+    (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string)
+    : list string
+    =
     ?= lines ?|
     | text :: rest => lines_view aliases occs (n + 1i32) rest (line_view aliases occs n text :: acc)
     | [] => listm::rev acc
 
-:= locale_view (source : string) (tsv : string) (json : string) : string =
+:= locale_view (source : string) (occs : list occurrence) (json : string) : string =
     := lines = sm'::split_list "\n" source
-    lines_view (aliases_of json) (occurrences_of tsv) 1i32 lines [] |> sm'::concat_list "\n"
+    lines_view (aliases_of json) occs 1i32 lines [] |> sm'::concat_list "\n"
 
 :~ ^ mismatched_spans (lines : list string) (occs : list occurrence) (n : i32) (count : i32) : i32 =
     ?= lines ?|
@@ -79,12 +116,17 @@
         mismatched_spans rest occs (n + 1i32) (count + (bad : i32))
     | [] => count
 
-:= span_mismatches (source : string) (tsv : string) : i32 =
-    mismatched_spans (sm'::split_list "\n" source) (occurrences_of tsv) 1i32 0i32
+:= span_mismatches (source : string) (occs : list occurrence) : i32 =
+    mismatched_spans (sm'::split_list "\n" source) occs 1i32 0i32
 
-:= locale_presentations (source : string) (tsv : string) (tables : list (string * string)) : markup::markup =
-    := section = \ ((label, text) : string * string) => markup::concat [ markup::element "h2" [] (markup::escape label); markup::element "pre" [] (markup::element "code" [] (markup::escape text)) ]
-    := views = listm::map (\ ((locale, json) : string * string) => locale, locale_view source tsv json) tables
+:= locale_presentations (source : string) (occs : list occurrence) (tables : list (string * string)) : markup::markup =
+    := section =
+        \ ((label, text) : string * string) =>
+            markup::concat [
+                markup::element "h2" [] (markup::escape label)
+                markup::element "pre" [] (markup::element "code" [] (markup::escape text))
+            ]
+    := views = listm::map (\ ((locale, json) : string * string) => locale, locale_view source occs json) tables
     markup::concat (listm::map section (("canonical", source) :: views))
 
 :~ restore_one (aliases : list alias) (text : string) (o : occurrence) : string =
@@ -96,64 +138,128 @@
 
 :~ line_canonical (aliases : list alias) (occs : list occurrence) (n : i32) (text : string) : string =
     on_line n occs |> listm::rev |> listm::fold (restore_one aliases) text
-:~ ^ lines_canonical (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string) : list string =
+:~ ^ lines_canonical
+    (aliases : list alias) (occs : list occurrence) (n : i32) (lines : list string) (acc : list string)
+    : list string
+    =
     ?= lines ?|
     | text :: rest => lines_canonical aliases occs (n + 1i32) rest (line_canonical aliases occs n text :: acc)
     | [] => listm::rev acc
 
-:= canonical_of (view : string) (tsv : string) (json : string) : string =
-    lines_canonical (aliases_of json) (occurrences_of tsv) 1i32 (sm'::split_list "\n" view) [] |> sm'::concat_list "\n"
+:= canonical_of (view : string) (occs : list occurrence) (json : string) : string =
+    lines_canonical (aliases_of json) occs 1i32 (sm'::split_list "\n" view) [] |> sm'::concat_list "\n"
 
-:= round_trips (source : string) (tsv : string) (json : string) : bool =
-    canonical_of (locale_view source tsv json) tsv json = source
-:~ sample_row () : string = "id\tpattern_var\tlaw\tf.spi\t1\t11\t14\tdef\tinternal\tm/f/pattern_var:law#0\th"
+:= round_trips (source : string) (occs : list occurrence) (json : string) : bool =
+    canonical_of (locale_view source occs json) occs json = source
+
+:~ law_def () : occurrence = { line = 1i32; col = 11i32; stop = 14i32; name = "law"; key = "m/f/pattern_var:law#0" }
+
+:~ one_occurrence () : list occurrence = [ law_def () ]
+
+:~ three_occurrences () : list occurrence =
+    [
+        law_def ()
+        { line = 1i32; col = 7i32; stop = 8i32; name = "n"; key = "m/f/pattern_var:n#0" }
+        { line = 1i32; col = 18i32; stop = 21i32; name = "law"; key = "m/f/pattern_var:law#0" }
+    ]
 
 :~ sample_json () : string = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"lei\"}]}"
 
-///> rust
-:# a_binding_row_reads_as_a_positioned_occurrence =
-    ?= occurrence_of_row (sample_row ()) ?|
-    | [ o ] => (o::line, o::col, o::stop, o::name) |> _assert_eq (1i32, 11i32, 14i32, "law")
-    | _ => _assert_eq 1i32 0i32
+:~ law_row () : string = "id\tpattern_var\tlaw\tf.spi\t1\t11\t14\tdef\tinternal\tm/f/pattern_var:law#0\th"
+
+:~ table_of (separator : string) (rows : list string) : string = sm'::concat_list separator (binding_header () :: rows)
+
+:~ error_of (text : string) : string =
+    ?= occurrences_of_table text ?|
+    | Ok _ => ""
+    | Error why => why
 
 ///> rust
-:# the_header_row_and_unkeyed_rows_are_skipped =
-    (occurrence_of_row "binding_id\tkind\tname", occurrence_of_row "x\tprim\tbool\tf.spi\t1\t1\t5\tuse\texternal\t\t")
-    |> _assert_eq ([], [])
+:# a_binding_table_reads_as_positioned_occurrences_and_unkeyed_rows_are_not_occurrences =
+    := unkeyed = "x\tprim\tbool\tf.spi\t1\t1\t5\tuse\texternal\t\t"
+    ?= occurrences_of_table (table_of "\r\n" [ law_row (); unkeyed; "" ]) ?|
+    | Ok [ o ] =>
+        (o::line, o::col, o::stop, o::name, o::key) |> _assert_eq (1i32, 11i32, 14i32, "law", "m/f/pattern_var:law#0")
+    | _ => _assert_eq 1i32 0i32
+
+:~ versioned_table (separator : string) (rows : list string) : string =
+    binding_version () ++# separator ++# table_of separator rows
+
+///> rust
+:# a_table_that_starts_with_its_version_reads_the_same_and_counts_its_lines =
+    := bad = "id\tpattern_var\tlaw\tf.spi\t1\televen\t14\tdef\tinternal\tk\th"
+    := read = ?= occurrences_of_table (versioned_table "\r\n" [ law_row (); "" ]) ?| | Ok [ o ] => o::name | _ => ""
+    (
+        read,
+        error_of (versioned_table "\n" [ law_row (); bad ]),
+        error_of ("binding_row v2\n" ++# table_of "\n" []),
+        error_of "binding_row v1\nname\tline"
+    )
+    |> _assert_eq (
+        "law",
+        "binding table line 4: line, col and near_to must be whole numbers",
+        "this binding table version is not supported: binding_row v2",
+        "not a binding table, its header is: name\tline"
+    )
+
+///> rust
+:# a_malformed_row_or_a_foreign_header_is_refused_with_its_line =
+    (
+        error_of (table_of "\n" [ law_row (); "id\tpattern_var\tlaw\tf.spi\t1\televen\t14\tdef\tinternal\tk\th" ]),
+        error_of (table_of "\n" [ "too\tfew" ]),
+        error_of "name\tline\n1\t2"
+    )
+    |> _assert_eq (
+        "binding table line 3: line, col and near_to must be whole numbers",
+        "binding table line 2: expected 11 columns, got 2",
+        "not a binding table, its header is: name\tline"
+    )
 
 ///> rust
 :# an_aliased_span_is_replaced_and_the_rest_of_the_line_kept =
-    locale_view ":= f (n) (law) = law n" (sample_row ()) (sample_json ()) |> _assert_eq ":= f (n) (lei) = law n"
+    locale_view ":= f (n) (law) = law n" (one_occurrence ()) (sample_json ()) |> _assert_eq ":= f (n) (lei) = law n"
 
 ///> rust
-:# a_span_that_does_not_name_its_row_is_left_alone =
-    (locale_view ":= f (n) (lax) = 0" (sample_row ()) (sample_json ()), span_mismatches ":= f (n) (lax) = 0" (sample_row ()))
+:# a_span_that_does_not_name_its_occurrence_is_left_alone =
+    (
+        locale_view ":= f (n) (lax) = 0" (one_occurrence ()) (sample_json ()),
+        span_mismatches ":= f (n) (lax) = 0" (one_occurrence ())
+    )
     |> _assert_eq (":= f (n) (lax) = 0", 1i32)
 
 ///> rust
 :# presentations_show_the_canonical_source_first_then_each_locale_view =
-    := page = markup::markup_text (locale_presentations ":= f (n) (law) = law n" (sample_row ()) [ "pt", sample_json () ])
-    (sm'::contains "canonical</h2>" page, sm'::contains "pt</h2>" page, sm'::contains "(lei) = law n" page, sm'::contains "(law) = law n" page)
+    := page =
+        markup::markup_text (locale_presentations ":= f (n) (law) = law n" (one_occurrence ()) [ "pt", sample_json () ])
+    (
+        sm'::contains "canonical</h2>" page,
+        sm'::contains "pt</h2>" page,
+        sm'::contains "(lei) = law n" page,
+        sm'::contains "(law) = law n" page
+    )
     |> _assert_eq (!+, !+, !+, !+)
 
-:~ two_rows () : string =
-    sm'::concat_list "\n" [ sample_row (); "id\tpattern_var\tn\tf.spi\t1\t7\t8\tdef\tinternal\tm/f/pattern_var:n#0\th"; "id\tpattern_var\tlaw\tf.spi\t1\t18\t21\tuse\tinternal\tm/f/pattern_var:law#0\th" ]
-
-:~ two_json () : string = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"lei\"},{\"key\":\"m/f/pattern_var:n#0\",\"alias\":\"número\"}]}"
+:~ two_json () : string =
+    "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"lei\"},{\"key\":\"m/f/pattern_var:n#0\",\"alias\""
+    ^^ ":\"número\"}]}"
 
 ///> rust
 :# a_locale_view_maps_back_to_the_canonical_source_byte_equal =
     := source = ":= f (n) (law) = law n"
-    (locale_view source (two_rows ()) (two_json ()), round_trips source (two_rows ()) (two_json ()), round_trips source (sample_row ()) (sample_json ()))
+    (
+        locale_view source (three_occurrences ()) (two_json ()),
+        round_trips source (three_occurrences ()) (two_json ()),
+        round_trips source (one_occurrence ()) (sample_json ())
+    )
     |> _assert_eq (":= f (número) (lei) = lei n", !+, !+)
 
 ///> rust
 :# a_korean_alias_round_trips_and_keeps_the_rest_of_the_line =
     := ko = "{\"entries\":[{\"key\":\"m/f/pattern_var:law#0\",\"alias\":\"법칙\"}]}"
     := source = ":= f (n) (law) = law n"
-    (locale_view source (sample_row ()) ko, round_trips source (two_rows ()) ko)
+    (locale_view source (one_occurrence ()) ko, round_trips source (three_occurrences ()) ko)
     |> _assert_eq (":= f (n) (법칙) = law n", !+)
 
 ///> rust
 :# restoring_leaves_text_that_was_not_projected =
-    canonical_of ":= f (lei) (lax) = 0" (sample_row ()) (sample_json ()) |> _assert_eq ":= f (lei) (lax) = 0"
+    canonical_of ":= f (lei) (lax) = 0" (one_occurrence ()) (sample_json ()) |> _assert_eq ":= f (lei) (lax) = 0"

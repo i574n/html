@@ -4,19 +4,12 @@
 :< ui_dom_web
 :< keyed_model
 
-:= web_start () : () =
-    backend_switch {
-        TypeScript = \ () => ()
-        Rust = \ () =>
-            global """
-                #[cfg(target_arch = "wasm32")]
-                #[wasm_bindgen::prelude::wasm_bindgen(start)]
-                pub fn web_start() { spiral_main(); }
-                """
-    }
-
 := main () : i32 =
     web_start ()
     := t = new_table (body_node ())
-    := _ = start_app (jsfb_graph ()) (mount (jsfb_graph ()) 0i32 (Erased (erase_node (jsfb_view ())) : view jsfb_model flow) (start ())) t
+    := _ =
+        start_app
+            (jsfb_graph ())
+            (mount (jsfb_graph ()) 0i32 (Erased (erase_node (jsfb_view ())) : view jsfb_model flow) (start ()))
+            t
     0i32

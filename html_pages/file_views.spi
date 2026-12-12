@@ -29,7 +29,7 @@
 := picture_extensions () : list string = [ "png"; "svg"; "jpg"; "jpeg"; "gif"; "webp" ]
 
 := source_extensions () : list string =
-    listm.append (code_extensions ()) (listm.append (script_extensions ()) (data_extensions ()))
+    listm::append (code_extensions ()) (listm::append (script_extensions ()) (data_extensions ()))
 
 :~ ^ listed (ext : string) (exts : list string) : bool =
     ?= exts ?|
@@ -136,10 +136,10 @@
 ///> rust
 :# a_mermaid_diagram_is_escaped_into_its_pre =
     viewer_body markdown_html Diagram "d.mmd" "a --> b" |> markup_text
-    |> sm'.starts_with "<pre class=\"mermaid\">a --&gt; b</pre>\n<script type=\"module\">"
+    |> sm'::starts_with "<pre class=\"mermaid\">a --&gt; b</pre>\n<script type=\"module\">"
     |> _assert_eq !+
 
 ///> rust
 :# mermaid_loads_with_limits_raised_for_large_graphs =
-    (sm'.contains "maxEdges: 5000" (mermaid_start ()), sm'.contains "maxTextSize: 2000000" (mermaid_start ()))
+    (sm'::contains "maxEdges: 5000" (mermaid_start ()), sm'::contains "maxTextSize: 2000000" (mermaid_start ()))
     |> _assert_eq (!+, !+)

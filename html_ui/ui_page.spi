@@ -1,0 +1,43 @@
+///- --package .
+:# ui_page static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+:< ui_dom_web
+
+:! !! page m = view m flow
+
+:= page_of \* m. (v : view m flow) : page m = page v
+
+:= page_html \* m. (g : graph m) ((page v) : page m) : string = rendered_text g v
+
+:= hydrate_page \* m. (g : graph m) ((page v) : page m) (t : dom_table) : app_state m =
+    hydrate_app g (mount g 0i32 v (start ())) t
+
+:= start_page \* m. (g : graph m) ((page v) : page m) (t : dom_table) : app_state m =
+    start_app g (mount g 0i32 v (start ())) t
+
+:= welcome_page () : page trial_model = page_of (el (Basic ParaTag) [] [ text "hi "; bound (label_signal ()) id ])
+
+:= labelled (s : string) : graph trial_model = set (trial_graph ()) (label_signal ()) s
+
+///> rust
+:# a_page_prints_the_markup_of_its_own_view =
+    page_html (labelled "ann") (welcome_page ()) |> _assert_eq "<p>hi ann</p>"
+
+///> rust
+:# a_hydrated_page_claims_the_nodes_the_server_built =
+    := root = fake_document ()
+    := server = new_table root
+    := m = mount (labelled "ann") 0i32 (el (Basic ParaTag) [] [ text "hi "; bound (label_signal ()) id ]) (start ())
+    apply_all server (ops_of m)
+    := s = hydrate_page (labelled "ann") (welcome_page ()) (new_table root)
+    get (state_graph s) (label_signal ()) |> _assert_eq "ann"
+
+///> rust
+:# a_page_cannot_be_hydrated_from_a_loose_view fails "Unification failure" =
+    := loose = el (Basic ParaTag) [] [ text "other" ]
+    hydrate_page (labelled "a") loose (new_table (fake_document ())) |> ignore

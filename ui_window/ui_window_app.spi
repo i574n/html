@@ -3,17 +3,6 @@
 :< ui_dom
 :< ui_dom_web
 
-:= web_start () : () =
-    backend_switch {
-        TypeScript = \ () => ()
-        Rust = \ () =>
-            global """
-                #[cfg(target_arch = "wasm32")]
-                #[wasm_bindgen::prelude::wasm_bindgen(start)]
-                pub fn web_start() { spiral_main(); }
-                """
-    }
-
 := main () : i32 =
     web_start ()
     := t = new_table (body_node ())

@@ -1,0 +1,43 @@
+///- --package .
+:# ui_keyed static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+
+:! !! keyed r = list (string * r)
+
+:= keyed_by \* r. (key : r -> string) (rows : list r) : keyed r =
+    first_per_key key rows |> listm::map (\ (x : r) => key x, x) |> keyed
+
+:= keyed_rows \* r. ((keyed xs) : keyed r) : list (string * r) = xs
+
+:= each_keyed \* m k r. (s : signal m (keyed r)) (row : r -> view m k) : view m k =
+    each_on (ids_of s) (\ g => keyed_rows (get g s)) fst \ ((_, x) : string * r) => row x
+
+:== picks_model = { picks : keyed string }
+
+:= picks_signal () : signal picks_model (keyed string) =
+    signal_of 0i32 (\ (x : picks_model) => x::picks) (\ (x : picks_model) (v : keyed string) => { x ?| picks = v })
+
+:= picks_view () : view picks_model flow =
+    el (Basic DivTag) [] [ each_keyed (picks_signal ()) (\ (s : string) => el (Basic ParaTag) [] [ text s ]) ]
+
+:= picks_graph (xs : list string) : graph picks_model = empty { picks = keyed_by id xs }
+
+///> rust
+///> typescript
+:# a_repeated_key_cannot_be_in_a_keyed_list =
+    keyed_by id [ "a"; "b"; "a"; "c" ] |> keyed_rows |> listm::map fst |> _assert_eq [ "a"; "b"; "c" ]
+
+///> rust
+:# a_keyed_list_renders_one_row_per_key =
+    rendered_text (picks_graph [ "a"; "b"; "a" ]) (picks_view ())
+    |> _assert_eq "<div><p data-key=\"a\">a</p><p data-key=\"b\">b</p></div>"
+
+///> rust
+:# a_plain_list_is_not_accepted_where_keys_must_be_unique fails "Unification failure" =
+    := rows : signal picks_model (list string) = signal_of 0i32 (\ _ => [ "a"; "a" ]) (\ x _ => x)
+    each_keyed rows (\ (s : string) => el (Basic ParaTag) [] [ text s ]) |> ignore

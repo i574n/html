@@ -29,11 +29,11 @@
 := flushed (st : md_state) : md_state =
     ?= st::para ?|
     | [] => st
-    | lines => { st with blocks = MdPara (sm'::concat_list " " (listm::rev lines)) :: st::blocks; para = [] }
+    | lines => { st ?| blocks = MdPara (sm'::concat_list " " (listm::rev lines)) :: st::blocks; para = [] }
 
 := with_block (st : md_state) (b : md_block) : md_state =
     := f = flushed st
-    { f with blocks = b :: f::blocks }
+    { f ?| blocks = b :: f::blocks }
 
 := is_item (t : string) : bool = sm'::starts_with "- " t || sm'::starts_with "* " t
 
@@ -62,24 +62,24 @@
 
 := is_rule_row (cells : list string) : bool =
     ?= cells ?|
-    | [] => false
-    | _ => (true, cells) ||> listm::fold \ ok (c : string) => ok && is_rule_cell c
+    | [] => !-
+    | _ => (!+, cells) ||> listm::fold \ ok (c : string) => ok && is_rule_cell c
 
 := table_step (st : md_state) (t : string) : md_state =
     := cells = row_cells t
     := f = flushed st
     ? is_rule_row cells ?>
         ?= f::blocks ?|
-        | MdRow (_, head) :: rest => { f with blocks = MdRow (true, head) :: rest }
+        | MdRow (_, head) :: rest => { f ?| blocks = MdRow (!+, head) :: rest }
         | _ => f
-    |: { f with blocks = MdRow (false, cells) :: f::blocks }
+    |: { f ?| blocks = MdRow (!-, cells) :: f::blocks }
 
 := fence (st : md_state) : md_state =
     ? st::fenced
-    ?> { st with blocks = MdCode (joined_lines st::code) :: st::blocks; code = []; fenced = !- }
+    ?> { st ?| blocks = MdCode (joined_lines st::code) :: st::blocks; code = []; fenced = !- }
     |:
         := f = flushed st
-        { f with fenced = !+ }
+        { f ?| fenced = !+ }
 
 := text_step (st : md_state) (t : string) : md_state =
     ? t = ""
@@ -94,14 +94,14 @@
     ?> with_block st (MdHead (heading_text t))
     |? sm'::starts_with "> " t
     ?> with_block st (MdQuote (after 2i32 t))
-    |: { st with para = t :: st::para }
+    |: { st ?| para = t :: st::para }
 
 := md_step (st : md_state) (line : string) : md_state =
     := t = sm'::trim line
     ? sm'::starts_with "```" t
     ?> fence st
     |? st::fenced
-    ?> { st with code = line :: st::code }
+    ?> { st ?| code = line :: st::code }
     |: text_step st t
 
 := md_blocks (s : string) : list md_block =
@@ -138,7 +138,7 @@
     := strong = \ (p : string) => alternate (\ q => "md-strong", q) (\ q => "md-t", q) (paired "**" (pieces "**" p))
     := groups = alternate (\ (p : string) => [ "md-code", p ]) strong (paired "`" (pieces "`" s))
     listm::fold (\ acc xs => listm::append acc xs) [] groups
-    |> listm'::filter \ ((_, t) : string * string) => (t = "") = false
+    |> listm'::filter \ ((_, t) : string * string) => (t = "") = !-
 
 := link_step ((out, carry) : list (string * string) * string) (q : string) : list (string * string) * string =
     := opens = pieces "[" carry
@@ -146,7 +146,7 @@
     := found = (listm::length opens : i32) > 1i32 && (listm::length closes : i32) > 1i32
     := missed : list (string * string) * string = (out, carry ++# "](" ++# q)
     ?= (listm::rev opens, closes) ?|
-    | ((label :: before_rev), (url :: after_parts)) ?& found && sm'::contains " " url = false =>
+    | ((label :: before_rev), (url :: after_parts)) ?& found && sm'::contains " " url = !- =>
         := before = sm'::concat_list "[" (listm::rev before_rev)
         := kept : list (string * string) = (label, url) :: ((before, "") :: out)
         (kept, sm'::concat_list ")" after_parts)
@@ -190,7 +190,7 @@
     marked s
     |> listm::map with_links
     |> listm::fold (\ acc xs => listm::append acc xs) []
-    |> listm'::filter (\ ((_, t, _) : string * string * string) => (t = "") = false)
+    |> listm'::filter (\ ((_, t, _) : string * string * string) => (t = "") = !-)
     |> numbered
     |> listm::map \ ((i, (cls, t, h)) : i32 * (string * string * string)) =>
         { key = "s" ++# sm'::obj_to_string i; cls = cls; text = t; href = h }
@@ -223,13 +223,13 @@
 := piece_view \* m. (p : md_piece) : view m phrasing = el (Basic SpanTag) (piece_attrs p) [ text p::text ]
 
 := cell_view \* m. (c : md_cell) : view m phrasing =
-    el (Basic SpanTag) [ Class c::cls ] [ each_by (\ _ => c::pieces) (\ (p : md_piece) => p::key) piece_view ]
+    el (Basic SpanTag) [ Class c::cls ] [ each_fixed c::pieces (\ (p : md_piece) => p::key) piece_view ]
 
 := line_view \* m. (l : md_line) : view m flow =
-    el (Basic ParaTag) [ Class l::cls ] [ each_by (\ _ => l::cells) (\ (c : md_cell) => c::key) cell_view ]
+    el (Basic ParaTag) [ Class l::cls ] [ each_fixed l::cells (\ (c : md_cell) => c::key) cell_view ]
 
 := markdown_view \* m. (s : string) : view m flow =
-    el (Basic DivTag) [ Class "md" ] [ each_by (\ _ => md_lines s) (\ (l : md_line) => l::key) line_view ]
+    el (Basic DivTag) [ Class "md" ] [ each_fixed (md_lines s) (\ (l : md_line) => l::key) line_view ]
 
 := block_name (b : md_block) : string =
     ?= b ?|
@@ -259,10 +259,10 @@
 ///> rust
 ///> typescript
 :# markdown_tables_become_rows_with_a_header_and_keep_pipes_inside_code =
-    := source = "| Term | Score |\n|---|:-:|\n| **NHT** | 420 |\n| `a|b` | x |\nafter"
+    := source = "| Term | Score |\n|---|:-:|\n| **alpha** | 420 |\n| `a|b` | x |\nafter"
     md_blocks source
     |> listm::map block_name
-    |> _assert_eq [ "TH:Term/Score"; "TR:**NHT**/420"; "TR:`a|b`/x"; "P:after" ]
+    |> _assert_eq [ "TH:Term/Score"; "TR:**alpha**/420"; "TR:`a|b`/x"; "P:after" ]
 
 ///> rust
 ///> typescript
