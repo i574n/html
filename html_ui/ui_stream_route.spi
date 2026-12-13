@@ -7,6 +7,7 @@
 :< ui_view
 :< ui_suspense
 :< ui_stream
+:< tcp_socket
 
 :== late_piece m = { slot : string; body : node m; poll : graph m -> option (graph m) }
 
@@ -39,80 +40,9 @@
     := last = loop::while unfinished (next_round write idle) first
     last::alive
 
-:! page_listener = $'std::rc::Rc<std::net::TcpListener>'
-
-:! page_client = $'std::rc::Rc<std::net::TcpStream>'
-
-:= page_host () : () =
-    global """
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_listen(address: &str) -> std::rc::Rc<std::net::TcpListener> { std::rc::Rc::new(std::net::TcpListener::bind(address).expect("the page address is free")) }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_accept_raw(l: &std::net::TcpListener) -> std::rc::Rc<std::net::TcpStream> { std::rc::Rc::new(l.accept().expect("a visitor connects").0) }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_read_byte(c: &std::net::TcpStream) -> i32 { let mut b = [0u8]; match std::io::Read::read(&mut &*c, &mut b) { Ok(1) => b[0] as i32, _ => -1 } }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_write(c: &std::net::TcpStream, s: &str) -> bool { let mut w = c; std::io::Write::write_all(&mut w, s.as_bytes()).and_then(|_| std::io::Write::flush(&mut w)).is_ok() }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_crlf() -> std::rc::Rc<str> { String::from_utf8_lossy(&[13u8, 10u8]).into_owned().into() }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_byte_len(s: &str) -> i32 { s.len() as i32 }
-        #[cfg(not(target_arch = "wasm32"))]
-        pub fn page_hex(n: i32) -> std::rc::Rc<str> { format!("{:x}", n).into() }
-        """
-
-:= listen_at (address : string) : page_listener =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_listen(&*!address)' : page_listener
-    }
-
-:= accept_raw (l : page_listener) : page_client =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_accept_raw(&!l)' : page_client
-    }
-
-:= read_byte (c : page_client) : i32 =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_read_byte(&!c)' : i32
-    }
-
-:= write_text (c : page_client) (s : string) : bool =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_write(&!c, &*!s)' : bool
-    }
-
-:= crlf () : string =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_crlf()' : string
-    }
-
-:= byte_length (s : string) : i32 =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_byte_len(&*!s)' : i32
-    }
-
-:= hex_of (n : i32) : string =
-    backend_switch {
-        Rust = \ () =>
-            page_host ()
-            $'page_hex(!n)' : string
-    }
-
-:~ ^ skip_head (c : page_client) (matched : i32) : () =
+:~ ^ skip_head (c : tcp_stream) (matched : i32) : () =
     ? matched >= 4i32 ?> () |:
-        := b = read_byte c
+        := b = tcp_read_byte c
         ? b < 0i32 ?> () |:
             := wanted = ? matched % 2i32 = 0i32 ?> 13i32 |: 10i32
             skip_head c (? b = wanted ?> matched + 1i32 |? b = 13i32 ?> 1i32 |: 0i32)
@@ -122,21 +52,20 @@
     "HTTP/1.1 200 OK" ++# n ++# "Content-Type: text/html; charset=utf-8" ++# n
     ++# "Transfer-Encoding: chunked" ++# n ++# "Connection: close" ++# n ++# n
 
-:= next_visitor (l : page_listener) : page_client =
-    := c = accept_raw l
+:= next_visitor (l : tcp_listener) : tcp_stream =
+    := c = tcp_accept l
     skip_head c 0i32
-    write_text c (response_head ()) |> ignore
+    tcp_write c (response_head ()) |> ignore
     c
 
-:= send_chunk (c : page_client) (s : string) : bool =
-    ? s = "" ?> !+ |: write_text c (hex_of (byte_length s) ++# crlf () ++# s ++# crlf ())
+:= send_chunk (c : tcp_stream) (s : string) : bool =
+    ? s = "" ?> !+ |: tcp_write c (hex_of (byte_length s) ++# crlf () ++# s ++# crlf ())
 
-:= end_page (c : page_client) : () = write_text c ("0" ++# crlf () ++# crlf ()) |> ignore
+:= end_page (c : tcp_stream) : () = tcp_write c ("0" ++# crlf () ++# crlf ()) |> ignore
 
-:= short_rest () : () =
-    backend_switch { Rust = \ () => $'std::thread::sleep(std::time::Duration::from_millis(10))' : () }
+:= short_rest () : () = pause_ms 10i32
 
-:= answer_page \* m. (c : page_client) (g : graph m) (page : view m flow) (late : list (late_piece m)) : () =
+:= answer_page \* m. (c : tcp_stream) (g : graph m) (page : view m flow) (late : list (late_piece m)) : () =
     ? stream_page (send_chunk c) short_rest g page late ?> end_page c |: ()
 
 :! page_visit = $'std::rc::Rc<std::sync::mpsc::Receiver<String>>'
@@ -174,7 +103,7 @@
         }
         """
 
-:= visit (l : page_listener) : page_visit =
+:= visit (l : tcp_listener) : page_visit =
     backend_switch {
         Rust = \ () =>
             visit_host ()
@@ -198,7 +127,7 @@
 
 ///> rust
 :# a_visitor_gets_the_shell_first_and_then_each_piece_as_it_arrives =
-    := l = listen_at "127.0.0.1:0"
+    := l = tcp_listen "127.0.0.1:0"
     := v = visit l
     := c = next_visitor l
     := clock = mut { n = 0i32 }

@@ -12,6 +12,7 @@ ui_error_boundary
 ui_keyed
 ui_suspense
 ui_stream
+tcp_socket
 ui_stream_route
 ui_dom_web
 ui_stream_hydrate

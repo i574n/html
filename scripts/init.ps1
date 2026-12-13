@@ -16,6 +16,11 @@ if (!(Test-Path "../../spiral/scripts/core.ps1")) {
     if ($LASTEXITCODE -ne 0) { throw "init.ps1 / git clone spiral failed (exit code $LASTEXITCODE)" }
 }
 
+if (!(Test-Path "../../rig/apps/cells")) {
+    git clone --depth 1 https://$domain/$owner/rig.git ../../rig
+    if ($LASTEXITCODE -ne 0) { throw "init.ps1 / git clone rig failed (exit code $LASTEXITCODE)" }
+}
+
 . ../../spiral/scripts/core.ps1
 
 EnsureSymbolicLink -Path "../deps/spiral" -Target "../../spiral"

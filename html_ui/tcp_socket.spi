@@ -1,0 +1,59 @@
+///- --package .
+:# tcp_socket static =
+    :< testing
+
+:< sm'_operators
+
+:! tcp_listener = $'std::rc::Rc<std::net::TcpListener>'
+
+:! tcp_stream = $'std::rc::Rc<std::net::TcpStream>'
+
+:= tcp_listen (address : string) : tcp_listener =
+    backend_switch {
+        Rust = \ () =>
+            $'std::rc::Rc::new(std::net::TcpListener::bind(&*!address).expect("the address is free"))' : tcp_listener
+    }
+
+:= tcp_accept (l : tcp_listener) : tcp_stream =
+    backend_switch {
+        Rust = \ () => $'std::rc::Rc::new((!l).accept().expect("a client connects").0)' : tcp_stream
+    }
+
+:= tcp_read_byte (c : tcp_stream) : i32 =
+    backend_switch {
+        Rust = \ () =>
+            $'{ let mut b = [0u8]; \
+                match std::io::Read::read(&mut &*!c, &mut b) { Ok(1) => b[0] as i32, _ => -1 } }' : i32
+    }
+
+:= tcp_write (c : tcp_stream) (s : string) : bool =
+    backend_switch {
+        Rust = \ () =>
+            $'{ let mut w: &std::net::TcpStream = &*!c; std::io::Write::write_all(&mut w, (!s).as_bytes()) \
+                .and_then(|_| std::io::Write::flush(&mut w)).is_ok() }' : bool
+    }
+
+:= crlf () : string =
+    backend_switch {
+        Rust = \ () => $'String::from_utf8_lossy(&[13u8, 10u8]).into_owned().into()' : string
+    }
+
+:= byte_length (s : string) : i32 =
+    backend_switch {
+        Rust = \ () => $'(!s).len() as i32' : i32
+    }
+
+:= hex_of (n : i32) : string =
+    backend_switch {
+        Rust = \ () => $'format\!("{:x}", !n).into()' : string
+    }
+
+:= pause_ms (ms : i32) : () =
+    backend_switch {
+        Rust = \ () => $'std::thread::sleep(std::time::Duration::from_millis(!ms as u64))' : ()
+    }
+
+///> rust
+:# the_line_helpers_count_bytes_write_hex_and_end_a_line_with_two_bytes =
+    (byte_length "abc", byte_length "é", hex_of 255i32, byte_length (crlf ()))
+    |> _assert_eq (3i32, 2i32, "ff", 2i32)

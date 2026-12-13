@@ -17,8 +17,11 @@ foreach ($c in $crates) {
 
 if (!$fast) {
     $env:SPIRAL_CELLS_MEMO = '0'
-    Push-Location ($env:SPIRAL_CELLS_ROOT ? $env:SPIRAL_CELLS_ROOT : (Join-Path 'deps' 'spiral' 'apps' 'cells'))
-    try { $cells = @(& pwsh -NoProfile -File (Join-Path 'spi' 'run_grimoire.ps1') --gate @notebooks 2>&1 | ForEach-Object { "$_" }); $cellsExit = $LASTEXITCODE }
+    $roots = @($env:SPIRAL_CELLS_ROOT, (Join-Path '..' 'rig' 'apps' 'cells'), (Join-Path 'deps' 'spiral' 'apps' 'cells')) | Where-Object { $_ }
+    $runner = @($roots | ForEach-Object { Join-Path $_ 'run_grimoire.ps1'; Join-Path $_ 'spi' 'run_grimoire.ps1' } | Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path $_).Path }) | Select-Object -First 1
+    if (!$runner) { throw "build.ps1 / no Cells runner (run_grimoire.ps1) under: $($roots -join ', ')" }
+    Push-Location (Split-Path $runner)
+    try { $cells = @(& pwsh -NoProfile -File $runner --gate @notebooks 2>&1 | ForEach-Object { "$_" }); $cellsExit = $LASTEXITCODE }
     finally { Pop-Location }
     $cells | ForEach-Object { Write-Output "build.ps1 / cells / $_" }
     if ($cellsExit -ne 0) { throw "build.ps1 / Spiral test cells exited $cellsExit" }
