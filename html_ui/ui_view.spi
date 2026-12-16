@@ -134,6 +134,8 @@
 
 :== edge_event = { side : i32 }
 
+:== scroll_event = { top : f64; viewport : f64; total : f64 }
+
 := named_keys () : list (string * key_name) =
     [
         "Enter", Enter
@@ -168,6 +170,13 @@
 := wheel_event_of (wire : string) : wheel_event =
     ? wire = "-1" ?> { step = 0i32 -. 1i32 } |: { step = ? wire = "1" ?> 1i32 |: 0i32 }
 
+:= scroll_part (parts : list string) (i : i32) : f64 =
+    ?= listm'::try_item i parts ?| Some p => optionm'::default_value 0f64 (convert::try_convert p) | None => 0f64
+
+:= scroll_event_of (wire : string) : scroll_event =
+    := parts = sm'::split_list ":" wire
+    { top = scroll_part parts 0i32; viewport = scroll_part parts 1i32; total = scroll_part parts 2i32 }
+
 := edge_event_of (wire : string) : edge_event =
     ? wire = "-1" ?> { side = 0i32 -. 1i32 } |: { side = ? wire = "1" ?> 1i32 |: 0i32 }
 
@@ -178,6 +187,7 @@
     | SelectedWhen :: \* m. (graph m -> bool) -> directive m choice
     | DrawnOn :: \* m. list i32 * (graph m -> string) -> directive m shape
     | HintOn :: \* m e. list i32 * (graph m -> string) -> directive m e
+    | StyleOn :: \* m e. list i32 * (graph m -> string) -> directive m e
 
 := flag_pair (on : bool) (name : string) (value : string) : list (string * string) = ? on ?> [ (name, value) ] |: []
 
@@ -188,6 +198,7 @@
     | LiveSelected : graph m -> bool
     | LiveDrawn : list i32 * (graph m -> string)
     | LiveHint : list i32 * (graph m -> string)
+    | LiveStyle : list i32 * (graph m -> string)
 
 := live_of \* m e. (d : directive m e) : live m =
     ?= d ?|
@@ -197,6 +208,7 @@
     | SelectedWhen picked => LiveSelected picked
     | DrawnOn (ids, draw) => LiveDrawn (ids, draw)
     | HintOn (ids, hint) => LiveHint (ids, hint)
+    | StyleOn (ids, style) => LiveStyle (ids, style)
 
 := live_flag \* m. (g : graph m) (d : live m) : bool * string * string =
     ?= d ?|
@@ -206,6 +218,7 @@
     | LiveSelected picked => picked g, "selected", ""
     | LiveDrawn (_, draw) => !+, "d", draw g
     | LiveHint (_, hint) => !+, "title", hint g
+    | LiveStyle (_, style) => !+, "style", style g
 
 := live_pairs \* m. (g : graph m) (d : live m) : list (string * string) =
     := on, name, value = live_flag g d
@@ -249,6 +262,7 @@
     | KeyNode : (key_event -> graph m -> graph m) * node m
     | WheelNode : (wheel_event -> graph m -> graph m) * node m
     | EdgeNode : (edge_event -> graph m -> graph m) * node m
+    | ScrollNode : (scroll_event -> graph m -> graph m) * node m
     | InputNode : input_view m
     | EachNode : row_deps * (graph m -> list (string * (() -> node m)))
     | StreamNode : (graph m -> list (string * (() -> node m))) * list i32 * i32
@@ -263,6 +277,7 @@
     | KeyUp :: \* m k. (key_event -> graph m -> graph m) * view m k -> view m k
     | Wheel :: \* m k. (wheel_event -> graph m -> graph m) * view m k -> view m k
     | Edge :: \* m k. (edge_event -> graph m -> graph m) * view m k -> view m k
+    | Scrolled :: \* m k. (scroll_event -> graph m -> graph m) * view m k -> view m k
     | Input :: \* m. input_view m -> view m phrasing
     | Erased :: \* m k. node m -> view m k
     | Static :: \* m k. view m k -> view m k
@@ -428,6 +443,7 @@
     | KeyNode (_, inner) => render_node g inner
     | WheelNode (_, inner) => render_node g inner
     | EdgeNode (_, inner) => render_node g inner
+    | ScrollNode (_, inner) => render_node g inner
     | InputNode i => input_markup g i
     | EachNode (_, rows) =>
         markup::concat (
@@ -453,6 +469,7 @@
     | KeyNode (_, inner) => render_keyed_node g key inner
     | WheelNode (_, inner) => render_keyed_node g key inner
     | EdgeNode (_, inner) => render_keyed_node g key inner
+    | ScrollNode (_, inner) => render_keyed_node g key inner
     | _ => render_node g n
 
 := ^ render \* m k. (g : graph m) (v : view m k) : markup::markup =
@@ -480,6 +497,7 @@
     | KeyUp (_, inner) => render g inner
     | Wheel (_, inner) => render g inner
     | Edge (_, inner) => render g inner
+    | Scrolled (_, inner) => render g inner
     | Input i => input_markup g i
     | Static inner => render g inner
     | Headed (_, inner) => render g inner
@@ -520,6 +538,7 @@
     | KeyUp (_, inner) => render_keyed g key inner
     | Wheel (_, inner) => render_keyed g key inner
     | Edge (_, inner) => render_keyed g key inner
+    | Scrolled (_, inner) => render_keyed g key inner
     | Static inner => render_keyed g key inner
     | Headed (_, inner) => render_keyed g key inner
     | _ => render g v
@@ -550,6 +569,7 @@
     | KeyUp (f, inner) => KeyNode (f, erase_node inner)
     | Wheel (f, inner) => WheelNode (f, erase_node inner)
     | Edge (f, inner) => EdgeNode (f, erase_node inner)
+    | Scrolled (f, inner) => ScrollNode (f, erase_node inner)
     | Input i => InputNode i
     | Static inner => erase_node inner
     | Headed (_, inner) => erase_node inner
@@ -583,6 +603,7 @@
     | KeyUp (_, inner) => head_layers inner
     | Wheel (_, inner) => head_layers inner
     | Edge (_, inner) => head_layers inner
+    | Scrolled (_, inner) => head_layers inner
     | Static inner => head_layers inner
     | _ => []
 
@@ -617,6 +638,9 @@
 := on_wheel \* m k. (handler : wheel_event -> graph m -> graph m) (inner : view m k) : view m k = Wheel (handler, inner)
 
 := on_edge \* m k. (handler : edge_event -> graph m -> graph m) (inner : view m k) : view m k = Edge (handler, inner)
+
+:= on_scroll \* m k. (handler : scroll_event -> graph m -> graph m) (inner : view m k) : view m k =
+    Scrolled (handler, inner)
 
 := named_input \* m. (name : string) (look : field_look) (s : signal m string) : view m phrasing =
     Input (InputOf (name, look, (\g => get g s), (\v g => set g s v)))
@@ -1003,6 +1027,18 @@
 :# a_canvas_cannot_hold_text fails "Unification failure" =
     := v : view trial_model phrasing = el (control CanvasTag) [] [ text "no" ]
     rendered_text (trial_graph ()) v |> ignore
+
+///> rust
+///> typescript
+:# scroll_wires_decode_to_top_viewport_and_total =
+    := e = scroll_event_of "120.5:400:2000"
+    (e::top, e::viewport, e::total, (scroll_event_of "")::total) |> _assert_eq (120.5f64, 400f64, 2000f64, 0f64)
+///> rust
+:# a_live_style_renders_as_the_style_of_any_element =
+    := size = \ (h : graph trial_model) => sm'::obj_to_string (sm'::length (get h (label_signal ())) : i32)
+    := tall = \ (h : graph trial_model) => "height:" ++# size h ++# "px"
+    := v : view trial_model flow = el_with (Basic DivTag) [] [ StyleOn (ids_of (label_signal ()), tall) ] []
+    rendered_text (set (trial_graph ()) (label_signal ()) "four") v |> _assert_eq "<div style=\"height:4px\"></div>"
 
 ///> rust
 :# a_live_hint_renders_as_the_title_of_any_element =

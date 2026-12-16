@@ -1,0 +1,115 @@
+///- --package .
+:# ui_diff static =
+    :< testing
+
+:< sm'_operators
+
+:| side =
+    | Blank
+    | Line : i32 * string
+
+:| row_kind =
+    | Hunk
+    | Same
+    | Removed
+    | Added
+    | Changed
+
+:== diff_row = { kind : row_kind; left : side; right : side; head : string }
+
+:== reading =
+    {
+        left_no : i32
+        right_no : i32
+        removed : list (i32 * string)
+        added : list (i32 * string)
+        rows : list diff_row
+        in_hunk : bool
+    }
+
+:= fresh () : reading = { left_no = 0i32; right_no = 0i32; removed = []; added = []; rows = []; in_hunk = !- }
+
+:= row (k : row_kind) (l : side) (r : side) : diff_row = { kind = k; left = l; right = r; head = "" }
+
+:= line_of ((n, t) : i32 * string) : side = Line (n, t)
+
+:~ ^ paired (acc : list diff_row) (ls : list (i32 * string)) (rs : list (i32 * string)) : list diff_row =
+    ?= ls ?|
+    | l :: lt =>
+        ?= rs ?|
+        | r :: rt => paired (row Changed (line_of l) (line_of r) :: acc) lt rt
+        | [] => paired (row Removed (line_of l) Blank :: acc) lt []
+    | [] =>
+        ?= rs ?|
+        | r :: rt => paired (row Added Blank (line_of r) :: acc) [] rt
+        | [] => acc
+
+:= flushed (s : reading) : reading =
+    { s ?| rows = paired s::rows (listm::rev s::removed) (listm::rev s::added); removed = []; added = [] }
+
+:= start_of (part : string) : i32 =
+    := digits = sm'::split_list "," (sm'::substring 1i32 ((sm'::length part : i32) - 1i32) part)
+    ?= digits ?| | d :: _ => optionm'::default_value 0i32 (sm'::decimal_i32 d) | [] => 0i32
+
+:= hunk (s : reading) (line : string) : reading =
+    := f = flushed s
+    := parts = sm'::split_list " " line
+    := l = ?= listm'::try_item 1i32 parts ?| Some p => start_of p | None => 0i32
+    := r = ?= listm'::try_item 2i32 parts ?| Some p => start_of p | None => 0i32
+    := head = { kind = Hunk; left = Blank; right = Blank; head = line }
+    { f ?| left_no = l; right_no = r; rows = head :: f::rows; in_hunk = !+ }
+
+:= body (line : string) : string = sm'::substring 1i32 ((sm'::length line : i32) - 1i32) line
+
+:= step (s : reading) (line : string) : reading =
+    ? sm'::starts_with "@@ " line ?> hunk s line
+    |? not s::in_hunk ?> s
+    |? sm'::starts_with "-" line ?>
+        { s ?| removed = (s::left_no, body line) :: s::removed; left_no = s::left_no + 1i32 }
+    |? sm'::starts_with "+" line ?>
+        { s ?| added = (s::right_no, body line) :: s::added; right_no = s::right_no + 1i32 }
+    |? sm'::starts_with " " line || line = "" ?>
+        := f = flushed s
+        := same = row Same (Line (f::left_no, body line)) (Line (f::right_no, body line))
+        { f ?| rows = same :: f::rows; left_no = f::left_no + 1i32; right_no = f::right_no + 1i32 }
+    |: s
+
+:= rows_of (diff : string) : list diff_row =
+    := lines = sm'::split_list "\n" diff
+    := ends = ?= listm::rev lines ?| | "" :: rest => listm::rev rest | _ => lines
+    := last = listm::fold step (fresh ()) ends
+    listm::rev (flushed last)::rows
+
+:= side_text (s : side) : string = ?= s ?| | Blank => "_" | Line (n, t) => sm'::obj_to_string n ++# ":" ++# t
+
+:= kind_text (k : row_kind) : string =
+    ?= k ?| | Hunk => "@" | Same => "=" | Removed => "-" | Added => "+" | Changed => "~"
+
+:= shape (r : diff_row) : string =
+    := sides = side_text r::left ++# " | " ++# side_text r::right
+    ?= r::kind ?| | Hunk => r::head | _ => kind_text r::kind ++# " " ++# sides
+
+:= shapes (diff : string) : string = rows_of diff |> listm::map shape |> sm'::concat_list " / "
+
+///> rust
+///> typescript
+:# headers_before_the_hunk_are_skipped_and_numbering_starts_at_the_hunk =
+    shapes "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -3,1 +3,1 @@ fn\n keep\n"
+    |> _assert_eq "@@ -3,1 +3,1 @@ fn / = 3:keep | 3:keep"
+
+///> rust
+///> typescript
+:# a_removed_run_pairs_with_the_added_run_and_the_longer_side_gets_blanks =
+    := pairs = "~ 4:old one | 4:new one / ~ 5:old two | 5:new two"
+    := want = "@@ -4,2 +4,3 @@ / " ++# pairs ++# " / + _ | 6:new three / = 6:same | 7:same"
+    shapes "@@ -4,2 +4,3 @@\n-old one\n-old two\n+new one\n+new two\n+new three\n same\n" |> _assert_eq want
+
+///> rust
+///> typescript
+:# a_no_newline_marker_is_not_a_row =
+    shapes "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n" |> _assert_eq "@@ -1 +1 @@ / ~ 1:a | 1:b"
+///> rust
+///> typescript
+:# a_lone_removal_keeps_a_blank_on_the_right_and_headers_before_the_hunk_are_skipped =
+    rows_of "--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-gone\n kept\n" |> listm::map shape
+    |> _assert_eq [ "@@ -1,2 +1 @@"; "- 1:gone | _"; "= 2:kept | 1:kept" ]

@@ -300,6 +300,7 @@
     | ArmKey
     | ArmWheel
     | ArmEdge
+    | ArmScroll
     | ArmInput
     | ArmEach
     | ArmStream
@@ -331,6 +332,7 @@
             ArmKey
             ArmWheel
             ArmEdge
+            ArmScroll
             ArmInput
             ArmEach
             ArmStream
@@ -348,4 +350,4 @@
     := same = rows |> listm'::filter single_source
     := split = rows |> listm'::filter (\ (r : hydrate_row) => single_source r = !-)
     (listm::length same : i32, split |> listm::map (\ (r : hydrate_row) => r::site))
-    |> _assert_eq (12i32, ([] : list hydrate_site))
+    |> _assert_eq (13i32, ([] : list hydrate_site))

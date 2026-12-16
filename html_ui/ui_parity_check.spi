@@ -16,6 +16,7 @@
     | KeyNode _ => ArmKey
     | WheelNode _ => ArmWheel
     | EdgeNode _ => ArmEdge
+    | ScrollNode _ => ArmScroll
     | InputNode _ => ArmInput
     | EachNode _ => ArmEach
     | StreamNode _ => ArmStream
@@ -29,7 +30,8 @@
     | ArmChange => Some ArmKey
     | ArmKey => Some ArmWheel
     | ArmWheel => Some ArmEdge
-    | ArmEdge => Some ArmInput
+    | ArmEdge => Some ArmScroll
+    | ArmScroll => Some ArmInput
     | ArmInput => Some ArmEach
     | ArmEach => Some ArmStream
     | ArmStream => None
@@ -62,7 +64,7 @@
 :# every_node_kind_the_view_renders_has_exactly_one_stated_hydration_row =
     := stated = stated_arms (hydrate_rows ())
     (stale_arms (hydrate_rows ()), (listm::length stated : i32), (listm::length (all_arms ()) : i32))
-    |> _assert_eq ((([] : list view_arm), ([] : list view_arm)), 11i32, 11i32)
+    |> _assert_eq ((([] : list view_arm), ([] : list view_arm)), 12i32, 12i32)
 
 ///> rust
 :# a_stated_matrix_that_lost_a_node_kind_is_refused_by_name =

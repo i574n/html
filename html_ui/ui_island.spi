@@ -61,6 +61,7 @@
     | ListenKey (i, _) => Some i
     | ListenWheel (i, _) => Some i
     | ListenEdge (i, _) => Some i
+    | ListenScroll (i, _) => Some i
     | Remove (i, _) => Some i
     | InsertBefore (_, i, _) => Some i
     | ClaimElement (_, _, i, _) => Some i

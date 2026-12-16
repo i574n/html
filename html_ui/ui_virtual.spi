@@ -1,0 +1,56 @@
+///- --package .
+:# ui_virtual static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+
+:== span = { first : i32; last : i32; above : f64; below : f64 }
+
+:= clamp (lo : i32) (hi : i32) (n : i32) : i32 = ? n < lo ?> lo |? n > hi ?> hi |: n
+
+:= rows_at (px : f64) (row_h : f64) : i32 = conv (math::floor (px / row_h))
+
+:= window_of (count : i32) (row_h : f64) (top : f64) (viewport : f64) (overscan : i32) : span =
+    := h = ? row_h <= 0f64 ?> 1f64 |: row_h
+    := seen = ? viewport <= 0f64 ?> 600f64 |: viewport
+    := first = clamp 0i32 count (rows_at top h - overscan)
+    := last = clamp first count (rows_at (top + seen) h + 1i32 + overscan)
+    := above = (conv first : f64) * h
+    { first = first; last = last; above = above; below = (conv (count - last) : f64) * h }
+
+:= height_style (px : f64) : string = "height:" ++# sm'::obj_to_string (conv (math::floor px) : i32) ++# "px"
+
+:= slice_of \* r. (w : span) (xs : list r) : list r = xs |> listm'::skip_ w::first |> listm'::take_ (w::last - w::first)
+
+:= virtual_list \* m r.
+    (rows : signal m (list r)) (top : signal m f64) (seen : signal m f64) (row_h : f64)
+    (key : r -> string) (row : r -> view m flow) (cls : string)
+    : view m flow
+    =
+    := deps = listm::append (ids_of rows) (listm::append (ids_of top) (ids_of seen))
+    := span_of = \ (g : graph m) => window_of (listm::length (get g rows) : i32) row_h (get g top) (get g seen) 8i32
+    := scrolled = \ (e : scroll_event) (g : graph m) => set (set g top e::top) seen e::viewport
+    on_scroll scrolled (el (Basic DivTag) [ Class cls ] [
+        el_with (Basic DivTag) [ Class "v-pad" ] [ StyleOn (deps, \ g => height_style (span_of g)::above) ] []
+        each_on deps (\ g => slice_of (span_of g) (get g rows)) key row
+        el_with (Basic DivTag) [ Class "v-pad" ] [ StyleOn (deps, \ g => height_style (span_of g)::below) ] []
+    ])
+
+:= span_text (w : span) : string =
+    := pads = height_style w::above ++# " " ++# height_style w::below
+    sm'::obj_to_string w::first ++# ".." ++# sm'::obj_to_string w::last ++# " " ++# pads
+
+///> rust
+///> typescript
+:# the_window_mounts_the_visible_rows_plus_overscan_and_pads_the_rest =
+    := top = window_of 1000i32 20f64 0f64 200f64 8i32
+    := middle = window_of 1000i32 20f64 4000f64 200f64 8i32
+    := bottom = window_of 1000i32 20f64 19900f64 200f64 8i32
+    := few = window_of 3i32 20f64 0f64 200f64 8i32
+    := want_top = "0..19 height:0px height:19620px"
+    := want_middle = "192..219 height:3840px height:15620px"
+    := want_bottom = "987..1000 height:19740px height:0px"
+    (span_text top, span_text middle, span_text bottom, span_text few)
+    |> _assert_eq (want_top, want_middle, want_bottom, "0..3 height:0px height:0px")

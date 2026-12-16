@@ -19,6 +19,7 @@
     | ListenKey : i32 * i32
     | ListenWheel : i32 * i32
     | ListenEdge : i32 * i32
+    | ListenScroll : i32 * i32
     | Remove : i32 * i32
     | InsertBefore : i32 * i32 * i32
     | ClaimElement : i32 * i32 * i32 * string
@@ -141,6 +142,28 @@
     ?> xs
     |: xs |> listm::fold (\ acc x => ? keep x ?> x :: acc |: acc) [] |> listm::rev
 
+:= newest_within \* t. (limit : i32) (xs : list t) : list t =
+    := n = (listm::length xs : i32)
+    ? limit > 0i32 && n > limit
+    ?>
+        := _, kept = listm::fold (\ (i, acc) x => i + 1i32, (? i >= n - limit ?> x :: acc |: acc)) (0i32, []) xs
+        listm::rev kept
+    |: xs
+
+:~ ^ same_keys (a : list string) (b : list string) : bool =
+    ?= a ?|
+    | x :: xs => ?= b ?| | y :: ys => (? x = y ?> same_keys xs ys |: !-) | [] => !-
+    | [] => ?= b ?| | [] => !+ | _ => !-
+
+:= keys_text (keys : list string) : string =
+    := n = (listm::length keys : i32)
+    := shown = sm'::concat_list "," (listm'::take_ 12i32 keys)
+    "[" ++# shown ++# (? n > 12i32 ?> ",... " ++# sm'::obj_to_string n ++# " in all" |: "") ++# "]"
+
+:= key_mismatch (model : list string) (dom : list string) : option string =
+    ? same_keys model dom
+    ?> None
+    |: Some ("keyed list out of sync: model " ++# keys_text model ++# " dom " ++# keys_text dom)
 := kept_handler \* t. (gone : dict::dict i32 ()) ((_, node, _) : i32 * i32 * t) : bool =
     ? dict::has node gone ?> !- |: !+
 
@@ -383,6 +406,7 @@
     | LiveClass _ => None
     | LiveDrawn (ids, draw) => Some (with_deps ids (new_binding g id draw (ToAttr "d")))
     | LiveHint (ids, hint) => Some (with_deps ids (new_binding g id hint (ToAttr "title")))
+    | LiveStyle (ids, style) => Some (with_deps ids (new_binding g id style (ToAttr "style")))
 
 := live_class_value \* m. (h : graph m) (pairs : list (string * string)) (lives : list (live m)) : string =
     live_attr_pairs h pairs lives |> listm::fold (\ acc ((n, v) : string * string) => ? n = "class" ?> v |: acc) ""
@@ -474,6 +498,8 @@
         listen_text (\ x => ListenWheel x) (next_id s) (\ w h => f (wheel_event_of w) h) (mount_node g p inner s)
     | EdgeNode (f, inner) =>
         listen_text (\ x => ListenEdge x) (next_id s) (\ w h => f (edge_event_of w) h) (mount_node g p inner s)
+    | ScrollNode (f, inner) =>
+        listen_text (\ x => ListenScroll x) (next_id s) (\ w h => f (scroll_event_of w) h) (mount_node g p inner s)
     | InputNode i => input_node g p i s
     | EachNode (deps, rows) => mount_node_rows g p deps rows s
     | StreamNode (rows, ids, limit) => mount_stream_rows g p rows ids limit s
@@ -553,7 +579,7 @@
     (written : option (list i32)) (g : graph m) (entries : list row_entry) (ps : parts m)
     : synced m
     =
-    := listed = ? stream_due written ids ?> first_per_key fst (rows g) |: []
+    := listed = ? stream_due written ids ?> newest_within limit (first_per_key fst (rows g)) |: []
     ?= listed ?|
     | [] => entries, ps, [], []
     | _ =>
@@ -590,6 +616,7 @@
     | KeyUp (f, inner) => mount_keyup g p f inner s
     | Wheel (f, inner) => mount_wheel g p f inner s
     | Edge (f, inner) => mount_edge g p f inner s
+    | Scrolled (f, inner) => mount_scrolled g p f inner s
     | Static inner => mount_static g p inner s
     | Headed (entries, inner) => mount g p inner (with_head entries s)
     | _ => mount_each g p v s
@@ -618,6 +645,11 @@
     =
     listen_text (\ x => ListenEdge x) (next_id s) (\ w h => f (edge_event_of w) h) (mount g p inner s)
 
+:& := mount_scrolled \* m k.
+    (g : graph m) (p : i32) (f : scroll_event -> graph m -> graph m) (inner : view m k) (s : mounted m)
+    : mounted m
+    =
+    listen_text (\ x => ListenScroll x) (next_id s) (\ w h => f (scroll_event_of w) h) (mount g p inner s)
 :& := mount_each \* m k. (g : graph m) (p : i32) (v : view m k) (s : mounted m) : mounted m =
     ?= v ?|
     | Erased n => mount_node g p n s
@@ -994,6 +1026,21 @@
     fst (refresh (type_in g st 0i32 "-1") st),
     fst (refresh (type_in g st 0i32 "1") st)
 
+:= is_scroll_listen (op : dom_op) : bool = ?= op ?| | ListenScroll _ => !+ | _ => !-
+
+:= scroll_label (e : scroll_event) (g : graph trial_model) : graph trial_model =
+    set g (label_signal ()) (sm'::obj_to_string e::top ++# "/" ++# sm'::obj_to_string e::viewport)
+
+:= scroll_view () : view trial_model flow =
+    el (Basic DivTag) [] [ on_scroll scroll_label (el (Basic ParaTag) [] [ bound (label_signal ()) id ]) ]
+
+///> rust
+:# a_scroll_delivers_its_top_and_viewport_to_the_handler =
+    := g = trial_graph ()
+    := st = mount g 0i32 (scroll_view ()) (start ())
+    := shown = sm'::obj_to_string 30f64 ++# "/" ++# sm'::obj_to_string 200f64
+    (listm'::filter is_scroll_listen (ops_of st), fst (refresh (type_in g st 0i32 "30:200:900") st))
+    |> _assert_eq ([ ListenScroll (2i32, 0i32) ], [ SetText (3i32, shown) ])
 := is_edge_listen (op : dom_op) : bool = ?= op ?| | ListenEdge _ => !+ | _ => !-
 
 := edge_label (e : edge_event) (g : graph trial_model) : graph trial_model =
@@ -1440,6 +1487,24 @@
 :# a_stream_appends_trims_to_its_limit_skips_unrelated_writes_and_moves_a_replaced_key_last =
     stream_cases () |> _assert_eq ([ "b"; "c"; "d" ], [ "b"; "c"; "d" ], [ "b"; "d"; "c" ])
 
+:= burst_keys () : list string =
+    := g0 = empty { feed = [ "a" ]; other = 0i32 }
+    := m0 = mount g0 0i32 (feed_view ()) (start ())
+    := _, m1 = pushed g0 m0 (\ g => set g (feed_signal ()) [ "b"; "c"; "d"; "e"; "f" ])
+    stream_keys m1
+
+///> rust
+///> typescript
+:# a_keyed_list_whose_dom_kept_a_stale_element_is_reported =
+    := same = key_mismatch [ "calendar:open"; "weather" ] [ "calendar:open"; "weather" ]
+    := stale = key_mismatch [ "calendar:open"; "weather" ] [ "calendar"; "weather" ]
+    := extra = key_mismatch [ "a" ] [ "a"; "a" ]
+    := want_stale = "keyed list out of sync: model [calendar:open,weather] dom [calendar,weather]"
+    (same, stale, extra) |> _assert_eq (None, Some want_stale, Some "keyed list out of sync: model [a] dom [a,a]")
+///> rust
+:# a_burst_bigger_than_the_limit_mounts_only_its_newest_rows =
+    burst_keys () |> _assert_eq [ "d"; "e"; "f" ]
+
 := suffixed (g : graph feed_model) : list string =
     := n = sm'::obj_to_string (get g (other_signal ()))
     listm::map (\ (t : string) => t ++# n) (get g (feed_signal ()))
@@ -1576,6 +1641,16 @@
     := next = set (trial_graph ()) (label_signal ()) "two"
     fst (refresh next m) |> _assert_eq [ SetAttr (1i32, "title", "two") ]
 
+:= styled_view () : view trial_model flow =
+    := tall = \ (h : graph trial_model) => "height:" ++# get h (label_signal ())
+    el_with (Basic DivTag) [] [ StyleOn (ids_of (label_signal ()), tall) ] []
+
+///> rust
+///> typescript
+:# a_changed_style_patches_only_the_style =
+    := m = mount (set (trial_graph ()) (label_signal ()) "10px") 0i32 (styled_view ()) (start ())
+    := next = set (trial_graph ()) (label_signal ()) "20px"
+    fst (refresh next m) |> _assert_eq [ SetAttr (1i32, "style", "height:20px") ]
 := nested_rows () : view rows_model flow =
     el (Basic DivTag) [] [
         each (items_signal ()) id \(a : string) =>

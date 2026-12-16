@@ -28,4 +28,6 @@ ui_form_action
 ui_island
 ui_theme
 ui_markdown
+ui_diff
+ui_virtual
 '''

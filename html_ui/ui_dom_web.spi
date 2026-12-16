@@ -1209,6 +1209,7 @@
     | ListenKey (id, i) => [ "3"; int_token id; "data-on-keyup"; int_token i ]
     | ListenWheel (id, i) => [ "3"; int_token id; "data-on-wheel"; int_token i ]
     | ListenEdge (id, i) => [ "3"; int_token id; "data-on-edge"; int_token i ]
+    | ListenScroll (id, i) => [ "3"; int_token id; "data-on-scroll"; int_token i ]
     | ListenInput (id, i) => [ "3"; int_token id; "data-on-input"; int_token i ]
     | ListenChange (id, i) => [ "3"; int_token id; "data-on-change"; int_token i ]
     | _ => []
@@ -1328,6 +1329,7 @@
     | ListenKey (id, i) => set_attr (node_at t id) "data-on-keyup" (sm'::obj_to_string i)
     | ListenWheel (id, i) => set_attr (node_at t id) "data-on-wheel" (sm'::obj_to_string i)
     | ListenEdge (id, i) => set_attr (node_at t id) "data-on-edge" (sm'::obj_to_string i)
+    | ListenScroll (id, i) => set_attr (node_at t id) "data-on-scroll" (sm'::obj_to_string i)
     | ListenInput (id, i) => set_attr (node_at t id) "data-on-input" (sm'::obj_to_string i)
     | ListenChange (id, i) => set_attr (node_at t id) "data-on-change" (sm'::obj_to_string i)
     | _ => ()
@@ -1523,6 +1525,12 @@
     := i = handler_of (node_at (state_table s) 0i32) e "data-on-click"
     ? i >= 0i32 ?> on_dom_click s i |: ()
 
+:= event_scroll (e : dom_event) : string =
+    := node = event_target_node e
+    := top = sm'::obj_to_string (node_scroll_top node)
+    := seen = sm'::obj_to_string (node_client_height node)
+    top ++# ":" ++# seen ++# ":" ++# sm'::obj_to_string (node_scroll_height node)
+
 := on_delegated_text \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
     := i = handler_of (node_at (state_table s) 0i32) e name
     ? i >= 0i32 ?> on_dom_input s i (read e) |: ()
@@ -1530,6 +1538,10 @@
 := on_delegated_sign \* m. (s : app_state m) (name : string) (read : dom_event -> string) (e : dom_event) : () =
     := w = read e
     ? w = "0" ?> () |: on_delegated_text s name (\ _ => w) e
+
+:= on_scroll_events \* m. (s : app_state m) (e : dom_event) : () =
+    on_delegated_sign s "data-on-edge" event_edge e
+    on_delegated_text s "data-on-scroll" event_scroll e
 
 := on_delegated_wheel \* m. (s : app_state m) (e : dom_event) : () =
     on_delegated_text s "data-on-wheel" event_wheel e
@@ -1543,7 +1555,7 @@
     listen root ChangeEvent (on_delegated_text s "data-on-change" event_change)
     listen root KeyUpEvent (on_delegated_text s "data-on-keyup" event_key)
     add_passive_listener root (event_name WheelEvent) (on_delegated_wheel s)
-    add_capture_listener root (event_name ScrollEvent) (on_delegated_sign s "data-on-edge" event_edge)
+    add_capture_listener root (event_name ScrollEvent) (on_scroll_events s)
 
 := start_with \* m. (ops : list dom_op) (g : graph m) (st : mounted m) (t : dom_table) : app_state m =
     := s = new_state g st t
@@ -1587,14 +1599,14 @@
         #[cfg(target_arch = "wasm32")]
         #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function js_st_get(k) { try { const v = localStorage.getItem(k); return v === null ? '' : v } catch (e) { return '' } } \
             export function js_st_set(k, v) { try { localStorage.setItem(k, v) } catch (e) {} } \
-            export function js_send(m, u, b, ev) { const fire = d => document.body.dispatchEvent(new CustomEvent(ev, { detail: d })); \
-                const init = m === 'GET' ? { cache: 'no-store' } : { method: m, body: b, keepalive: true }; \
+            export function js_send(m, u, b, ev, k) { const fire = d => document.body.dispatchEvent(new CustomEvent(ev, { detail: d })); \
+                const init = m === 'GET' ? { cache: 'no-store' } : { method: m, body: b, keepalive: k }; \
                 fetch(u, init).then(r => r.text().then(t => fire('ok ' + r.status + String.fromCharCode(10) + t))).catch(e => fire('error ' + e)) } \
             export function js_every(ms, ev) { setInterval(() => document.body.dispatchEvent(new CustomEvent(ev, { detail: '' })), ms) }")]
         extern "C" {
             fn js_st_get(k: &str) -> String;
             fn js_st_set(k: &str, v: &str);
-            fn js_send(m: &str, u: &str, b: &str, ev: &str);
+            fn js_send(m: &str, u: &str, b: &str, ev: &str, k: bool);
             fn js_every(ms: i32, ev: &str);
         }
         #[cfg(target_arch = "wasm32")]
@@ -1602,7 +1614,7 @@
         #[cfg(target_arch = "wasm32")]
         pub fn web_st_set(k: &str, v: &str) { js_st_set(k, v) }
         #[cfg(target_arch = "wasm32")]
-        pub fn web_send(m: &str, u: &str, b: &str, ev: &str) { js_send(m, u, b, ev) }
+        pub fn web_send(m: &str, u: &str, b: &str, ev: &str, k: bool) { js_send(m, u, b, ev, k) }
         #[cfg(target_arch = "wasm32")]
         pub fn web_every(ms: i32, ev: &str) { js_every(ms, ev) }
         #[cfg(target_arch = "wasm32")]
@@ -1617,7 +1629,7 @@
         #[cfg(not(target_arch = "wasm32"))]
         pub fn web_st_set(k: &str, v: &str) { WEB_STORE.with(|s| { s.borrow_mut().insert(k.to_string(), v.to_string()); }) }
         #[cfg(not(target_arch = "wasm32"))]
-        pub fn web_send(m: &str, u: &str, b: &str, ev: &str) { WEB_SENT.with(|s| s.borrow_mut().push(format!("{m} {u} {ev} {b}"))) }
+        pub fn web_send(m: &str, u: &str, b: &str, ev: &str, _k: bool) { WEB_SENT.with(|s| s.borrow_mut().push(format!("{m} {u} {ev} {b}"))) }
         #[cfg(not(target_arch = "wasm32"))]
         pub fn web_every(ms: i32, ev: &str) { WEB_SENT.with(|s| s.borrow_mut().push(format!("EVERY {ms} {ev}"))) }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1645,18 +1657,25 @@
             $'web_st_set(&!key, &!value)' : ()
     }
 
+:= keepalive_cap () : i32 = 60000i32
+
+:= keep_alive_under (cap : i32) (method : string) (body : string) : bool = method <> "GET" && (sm'::length body : i32) < cap
+
+:= keep_alive (method : string) (body : string) : bool = keep_alive_under (keepalive_cap ()) method body
+
 := web_send (method : string) (url : string) (body : string) (reply_event : string) : () =
+    := keep = keep_alive method body
     backend_switch {
         TypeScript = \ () =>
             $'(typeof window === "undefined" ? void ((globalThis as any).__htmlUiSent || ((globalThis as \
                 any).__htmlUiSent = [])).push(!method + " " + !url + " " + !reply_event + " " + !body) : void \
                 fetch(!url, !method === "GET" ? { cache: "no-store" } : { method: !method, body: !body, \
-                keepalive: true }).then((r: any) => r.text().then((t: string) => document.body.dispatchEvent(new \
+                keepalive: !keep }).then((r: any) => r.text().then((t: string) => document.body.dispatchEvent(new \
                 CustomEvent(!reply_event, { detail: "ok " + r.status + String.fromCharCode(10) + t })))).catch((e: \
                 any) => document.body.dispatchEvent(new CustomEvent(!reply_event, { detail: "error " + e }))))' : ()
         Rust = \ () =>
             host_web_state ()
-            $'web_send(&!method, &!url, &!body, &!reply_event)' : ()
+            $'web_send(&!method, &!url, &!body, &!reply_event, !keep)' : ()
     }
 
 := post_text (url : string) (body : string) (reply_event : string) : () = web_send "POST" url body reply_event
@@ -1844,6 +1863,12 @@
                 pub fn web_start() { spiral_main(); }
                 """
     }
+
+///> rust
+///> typescript
+:# a_body_over_the_keepalive_cap_is_sent_without_keepalive =
+    := under = keep_alive_under 4i32
+    (under "GET" "", under "POST" "{}", under "POST" "12345", keepalive_cap ()) |> _assert_eq (!-, !+, !-, 60000i32)
 
 ///> typescript
 :# a_set_rewrites_the_same_text_node_in_place =
